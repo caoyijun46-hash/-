@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <vector>
@@ -67,6 +68,14 @@ static bool createWGL(HWND hWnd) {
     wglMakeCurrent(g_hDC, temp);
     g_hRC = temp;
     return true;
+}
+
+// 取可执行文件绝对路径（Win32）
+static std::filesystem::path executablePath() {
+    wchar_t buf[4096];
+    DWORD n = GetModuleFileNameW(nullptr, buf, 4096);
+    if (n > 0 && n < 4096) return std::filesystem::path(std::wstring(buf, n));
+    return {};
 }
 
 // 读取 data/agent.ini（endpoint= / key= / model=），不存在的项保持空。
@@ -268,7 +277,23 @@ static void tryAutoLogin(UiState& st) {
     }
 }
 
+// 定位程序根目录并切换工作目录：双击 exe 时工作目录是 bin/，但数据在根目录 data/。
+// 规则：若 exe 所在目录下没有 data/ 且其父目录有 data/，则切到父目录。
+static void anchorWorkingDir() {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    fs::path exe = fs::path(executablePath());
+    if (exe.empty()) return;
+    fs::path dir = exe.parent_path();
+    if (!fs::exists(dir / "data", ec) && fs::exists(dir.parent_path() / "data", ec)) {
+        fs::current_path(dir.parent_path(), ec);
+    } else {
+        fs::current_path(dir, ec);
+    }
+}
+
 int main(int, char**) {
+    anchorWorkingDir();
     UiState st;
     if (!st.app.loadAll()) {
         MessageBoxW(nullptr, L"数据装载失败：管理员账号数量不为 1。请检查 data/user.txt。",

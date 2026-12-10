@@ -9,8 +9,8 @@ build_tests.bat    # 构建并运行后端 + agent 测试
 
 ## 运行
 
-双击 `bin/score_manager.exe`，或在项目根目录执行。**必须在项目根目录运行**
-（数据文件按相对路径 `data/` 读取；`build_tests.bat` 生成的测试程序会自行切换到 `bin/`）。
+双击 **`run.bat`**（推荐，自动从根目录启动并定位 `data/`），或双击 `bin/score_manager.exe`
+（程序会自行把工作目录锚定到含 `data/` 的根目录）。
 
 ## 初始账号（data/user.txt）
 
