@@ -64,7 +64,7 @@ public:
     }
 
     // ---- 统一分发 ----
-    Result dispatch(const std::string& token, const Request& req) {
+    Result dispatch(const std::string& token, const Request& req, bool recordLog = true) {
         // 网关层拒绝也要留痕：成功与失败都记日志（与 DESIGN 第 5/7 节一致）。
         auto reject = [&](Code code, const std::string& msg, const std::string& actor,
                           Level lv) -> Result {
@@ -75,7 +75,7 @@ public:
             e.funcName = req.action.empty() ? "-" : req.action;
             e.ok = false;
             e.detail = "gateway: " + msg;
-            logs_.append(e);
+            if (recordLog) logs_.append(e);
             return Result::make(code, msg);
         };
 
@@ -118,7 +118,7 @@ public:
         e.funcName = req.action;
         e.ok = o.res.ok;
         e.detail = o.detail;
-        logs_.append(e);
+        if (recordLog) logs_.append(e);
         return o.res;
     }
 

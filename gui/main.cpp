@@ -156,35 +156,59 @@ struct UiState {
     sm::App app;
     std::string token;
     sm::Level who = sm::Level::Student;
+    std::string displayName;   // 顶部显示：张三 · S001 · 学生
     bool loggedIn = false;
-    ui::MessageBox box;
+    ui::Toast toast;
     std::unique_ptr<ui::StudentPage> student;
     std::unique_ptr<ui::TeacherPage> teacher;
     std::unique_ptr<ui::AdminPage> admin;
     std::unique_ptr<ui::AssistantPanel> assistant;
     bool showAssistant = false;
+    bool wantLogoutBanner = false;
+    std::string logoutBanner;
+    bool showPwdModal = false;
+
+    // 从 token 解析身份展示串
+    void refreshIdentity() {
+        sm::Request r; r.action = "person.info";
+        sm::Result res = app.dispatch(token, r, /*recordLog=*/false);
+        std::string name = "?", id = "?";
+        for (size_t i = 1; i < res.data.size(); ++i) {
+            if (res.data[i][0] == "id") id = res.data[i][1];
+            if (res.data[i][0] == "name") name = res.data[i][1];
+        }
+        if (name == "?") {  // 管理员无 Person
+            sm::AuthCtx c; if (app.peek(token, c)) id = c.id;
+            name = id;
+        }
+        displayName = (name == id) ? (id + " · " + sm::levelName(who))
+                                    : (name + " · " + id + " · " + sm::levelName(who));
+    }
 
     void enterAs(const std::string& tok, sm::Level level) {
         token = tok;
         who = level;
         loggedIn = true;
+        refreshIdentity();
         std::string ep, key, model;
         loadAgentConfig(ep, key, model);
         std::unique_ptr<sm::agent::LlmClient> cli;
         if (!ep.empty()) cli = std::make_unique<sm::agent::HttpLlmClient>(ep, key, model);
         assistant = std::make_unique<ui::AssistantPanel>(app, token, std::move(cli), who);
-        if (who == sm::Level::Student) student = std::make_unique<ui::StudentPage>(app, token, box);
-        else if (who == sm::Level::Teacher) teacher = std::make_unique<ui::TeacherPage>(app, token, box);
-        else admin = std::make_unique<ui::AdminPage>(app, token, box);
+        if (who == sm::Level::Student) student = std::make_unique<ui::StudentPage>(app, token, toast);
+        else if (who == sm::Level::Teacher) teacher = std::make_unique<ui::TeacherPage>(app, token, toast);
+        else admin = std::make_unique<ui::AdminPage>(app, token, toast);
     }
 
     void logout() {
         loggedIn = false;
         token.clear();
+        displayName.clear();
         student.reset();
         teacher.reset();
         admin.reset();
         assistant.reset();
+        showAssistant = false;
     }
 };
 
@@ -194,49 +218,71 @@ static void loginScreen(UiState& st) {
     static std::string err;
 
     ImGui::SetNextWindowPos(ImVec2(g_width * 0.5f, g_height * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSize(ImVec2(400, 0), ImGuiCond_Always);
-    ImGui::Begin("学生成绩管理系统 · 登录", nullptr,
+    ImGui::SetNextWindowSize(ImVec2(420, 0), ImGuiCond_Always);
+    ImGui::Begin("学生成绩管理系统", nullptr,
                  ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse);
-    ImGui::TextDisabled("请输入账号与密码");
+    ImGui::TextDisabled("使用学号/工号登录 · 账号由管理员统一创建");
     ImGui::Spacing();
+    ImGui::TextUnformatted("账号");
     ImGui::SetNextItemWidth(-1);
-    ImGui::InputTextWithHint("##id", "账号", id, sizeof(id));
+    ImGui::InputTextWithHint("##id", "学号或工号", id, sizeof(id));
+    ImGui::TextUnformatted("密码");
     ImGui::SetNextItemWidth(-1);
-    ImGui::InputTextWithHint("##pwd", "密码", pwd, sizeof(pwd), ImGuiInputTextFlags_Password);
+    ImGui::InputTextWithHint("##pwd", "登录密码", pwd, sizeof(pwd), ImGuiInputTextFlags_Password);
     ImGui::Spacing();
-    if (ImGui::Button("登录", ImVec2(-1, 0)) || ImGui::IsKeyPressed(ImGuiKey_Enter)) {
-        sm::AuthResult r = st.app.login(id, pwd);
-        if (r.ok) {
-            sm::AuthCtx ctx;
-            sm::Level lv = sm::Level::Student;
-            if (st.app.peek(r.token, ctx)) lv = ctx.level;
-            st.enterAs(r.token, lv);
-            err.clear();
+    if (st.wantLogoutBanner) {
+        ImGui::TextColored(ImVec4(0.4f, 0.85f, 0.5f, 1), "%s", st.logoutBanner.c_str());
+        st.wantLogoutBanner = false;
+    }
+    bool submit = ImGui::Button("登录", ImVec2(-1, 0)) || ImGui::IsKeyPressed(ImGuiKey_Enter);
+    if (submit) {
+        if (id[0] == 0 || pwd[0] == 0) {
+            err = "请输入账号和密码";
         } else {
-            err = r.msg;
+            sm::AuthResult r = st.app.login(id, pwd);
+            if (r.ok) {
+                sm::AuthCtx ctx;
+                sm::Level lv = sm::Level::Student;
+                if (st.app.peek(r.token, ctx)) lv = ctx.level;
+                st.enterAs(r.token, lv);
+                err.clear();
+            } else {
+                err = r.msg;
+            }
         }
     }
-    if (!err.empty()) ImGui::TextColored(ImVec4(1, 0.4f, 0.4f, 1), "%s", err.c_str());
+    if (!err.empty()) ImGui::TextColored(ImVec4(1, 0.4f, 0.4f, 1), "⚠ %s", err.c_str());
     ImGui::End();
 }
 
 static void mainScreen(UiState& st) {
     ImGui::SetNextWindowPos(ImVec2(0, 0));
     ImGui::SetNextWindowSize(ImVec2((float)g_width, (float)g_height));
-    ImGui::Begin("主界面", nullptr,
+    ImGui::Begin("##root", nullptr,
                  ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
-                     ImGuiWindowFlags_NoBringToFrontOnFocus);
+                     ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoScrollbar);
 
-    ImGui::Text("当前角色：%s", sm::levelName(st.who));
-    float btnW = 260.0f;
-    ImGui::SameLine(ImGui::GetWindowWidth() - btnW);
+    // 顶栏：左=身份，右=助手开关 + 用户菜单
+    ImGui::Text("当前：%s", st.displayName.c_str());
+    float rightW = ImGui::CalcTextSize("自然语言助手").x + ImGui::GetFrameHeight() +
+                   ImGui::CalcTextSize("用户菜单").x + 60.0f;
+    ImGui::SameLine(ImGui::GetWindowWidth() - rightW);
     ImGui::Checkbox("自然语言助手", &st.showAssistant);
     ImGui::SameLine();
-    if (ImGui::Button("退出登录")) st.logout();
+    if (ImGui::Button("用户菜单")) ImGui::OpenPopup("usermenu");
+    if (ImGui::BeginPopup("usermenu")) {
+        ImGui::TextDisabled("%s", st.displayName.c_str());
+        ImGui::Separator();
+        if (ImGui::MenuItem("修改密码")) st.showPwdModal = true;
+        if (ImGui::MenuItem("退出登录")) st.logout();
+        ImGui::EndPopup();
+    }
     ImGui::Separator();
 
+    // 助手 dock（右侧，可收起）
     if (st.showAssistant && st.assistant) {
-        ImGui::BeginChild("##assist", ImVec2(400, 0), true);
+        float w = 380.0f;
+        ImGui::BeginChild("##assist", ImVec2(w, 0), true);
         st.assistant->render();
         ImGui::EndChild();
         ImGui::SameLine();
@@ -249,19 +295,40 @@ static void mainScreen(UiState& st) {
 
     ImGui::End();
 
-    if (st.box.open) {
-        ImGui::OpenPopup("提示");
-        st.box.open = false;
-    }
-    if (ImGui::BeginPopupModal("提示", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        if (st.box.isError) ImGui::TextColored(ImVec4(1, 0.4f, 0.4f, 1), "%s", st.box.text.c_str());
-        else ImGui::TextUnformatted(st.box.text.c_str());
-        if (ImGui::Button("确定")) ImGui::CloseCurrentPopup();
+    // 修改密码弹窗（三端共用）
+    if (st.showPwdModal) { ImGui::OpenPopup("修改密码"); st.showPwdModal = false; }
+    if (ImGui::BeginPopupModal("修改密码", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        static ui::Buf oldP, newP, newP2;
+        static std::string perr;
+        ImGui::TextUnformatted("旧密码"); ImGui::SameLine(120); ImGui::SetNextItemWidth(220);
+        ImGui::InputText("##o", oldP.data, sizeof(oldP.data), ImGuiInputTextFlags_Password);
+        ImGui::TextUnformatted("新密码"); ImGui::SameLine(120); ImGui::SetNextItemWidth(220);
+        ImGui::InputText("##n", newP.data, sizeof(newP.data), ImGuiInputTextFlags_Password);
+        ImGui::TextUnformatted("确认新密码"); ImGui::SameLine(120); ImGui::SetNextItemWidth(220);
+        ImGui::InputText("##n2", newP2.data, sizeof(newP2.data), ImGuiInputTextFlags_Password);
+        if (!perr.empty()) ImGui::TextColored(ImVec4(1, 0.4f, 0.4f, 1), "%s", perr.c_str());
+        if (ImGui::Button("保存", ImVec2(100, 0))) {
+            if (newP.str() != newP2.str()) {
+                perr = "两次输入的新密码不一致";
+            } else {
+                sm::Request r = ui::req("session.changePassword");
+                r.params["oldPassword"] = oldP.str();
+                r.params["newPassword"] = newP.str();
+                sm::Result res = st.app.dispatch(st.token, r);
+                if (res.ok) {
+                    st.toast.push("密码已修改，下次请使用新密码登录", false);
+                    oldP.set(""); newP.set(""); newP2.set(""); perr.clear();
+                    ImGui::CloseCurrentPopup();
+                } else perr = res.msg;
+            }
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("取消", ImVec2(100, 0))) { perr.clear(); ImGui::CloseCurrentPopup(); }
         ImGui::EndPopup();
     }
 }
 
-// 自测用：环境变量 SM_AUTOLOGIN=id:password 自动登录，便于无头截图进入主界面。
+// 自测用：环境变量 SM_AUTOLOGIN=id:password 自动登录
 static void tryAutoLogin(UiState& st) {
     const char* env = std::getenv("SM_AUTOLOGIN");
     if (!env) return;
@@ -368,6 +435,7 @@ int main(int, char**) {
 
         if (!st.loggedIn) loginScreen(st);
         else mainScreen(st);
+        st.toast.draw();
 
         ImGui::Render();
         glViewport(0, 0, g_width, g_height);
