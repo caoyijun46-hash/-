@@ -8,3 +8,6 @@ data/log.txt
 data/agent.ini
 .agent_test_sandbox/
 backend_test_sandbox/
+.agent_test_sandbox/
+bin/*_sandbox/
+imgui.ini
