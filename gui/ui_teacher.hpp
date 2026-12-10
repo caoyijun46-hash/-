@@ -1,7 +1,10 @@
 // ui_teacher.hpp — 教师视图：学生管理（点行填充）、成绩录入、排名与统计、导入导出。
 #pragma once
 
+#include <algorithm>
+#include <filesystem>
 #include <string>
+#include <system_error>
 #include <vector>
 
 #include "ui_common.hpp"
@@ -100,6 +103,7 @@ struct TeacherPage {
             if (ImGui::BeginTabItem("导入导出", nullptr, ui::debugTabFlag(3))) { tabIO(); ImGui::EndTabItem(); }
             ImGui::EndTabBar();
         }
+        ui::tabSwitchHint(4);
     }
 
 private:
@@ -191,9 +195,12 @@ private:
         }
         if (ImGui::Button("刷新成绩表")) rvScoreBoard.set(app.dispatch(token, base("teacher.ranking")));
         float listW = ImGui::GetContentRegionAvail().x * 0.6f;
-        ImGui::BeginChild("##board", ImVec2(listW, 430), true);
+        // 两栏同高，随窗口自适应，避免底部表单被裁掉（留出底部提示行 + 子窗口内边距）
+        float panelH = ImGui::GetContentRegionAvail().y - 74.0f;
+        if (panelH < 360.0f) panelH = 360.0f;
+        ImGui::BeginChild("##board", ImVec2(listW, panelH), true);
         const auto& bt = rvScoreBoard.last.data;
-        int clicked = ui::renderSelectableTable(bt, "scoreboard", selStudent, 410.0f);
+        int clicked = ui::renderSelectableTable(bt, "scoreboard", selStudent, panelH - 20.0f);
         if (clicked > 0 && clicked != selStudent) {
             selStudent = clicked;
             eId.set(cell(bt, clicked, "id"));
@@ -203,13 +210,16 @@ private:
         }
         ImGui::EndChild();
         ImGui::SameLine();
-        ImGui::BeginChild("##editor", ImVec2(0, 430), true);
+        ImGui::BeginChild("##editor", ImVec2(0, panelH), true);
         if (selStudent <= 0) {
             ImGui::TextDisabled("← 点击左侧学生，编辑其成绩");
         } else {
             ImGui::Text("学生：%s", eId.str().c_str());
             ImGui::Separator();
-            rvScores.render("score_edit_tbl", 220.0f);
+            // 成绩表占剩余高度减去表单区（约 210px）
+            float sheetH = panelH - 230.0f;
+            if (sheetH < 120.0f) sheetH = 120.0f;
+            rvScores.render("score_edit_tbl", sheetH);
             ImGui::Separator();
             static ui::Buf subj, val;
             ui::formInput("科目", subj, "如 语文");
@@ -255,7 +265,9 @@ private:
         const char* subs[] = {"总分排名", "各科统计", "分数分布"};
         for (int i = 0; i < 3; ++i) {
             if (i) ImGui::SameLine();
-            if (sub == i) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.30f, 0.50f, 0.75f, 1));
+            // 注意：按钮按下会改 sub，Push/Pop 必须用同一帧的同一个布尔值配对
+            const bool pushed = (sub == i);
+            if (pushed) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.30f, 0.50f, 0.75f, 1));
             if (ImGui::Button(subs[i])) {
                 sub = i;
                 if (!hasClass()) { /* noop */ }
@@ -263,7 +275,7 @@ private:
                 else if (i == 1) rvStats.set(app.dispatch(token, base("teacher.stats")));
                 else rvDist.set(app.dispatch(token, base("stats.distribution")));
             }
-            if (sub == i) ImGui::PopStyleColor();
+            if (pushed) ImGui::PopStyleColor();
         }
         ImGui::Separator();
         if (sub == 0) {
@@ -326,6 +338,29 @@ private:
         ui::sectionLabel("批量导入成绩");
         ImGui::TextDisabled("格式：id|name|科目1|科目2|...（与导出的成绩单一致），任一行出错则整批不写入");
         static ui::Buf path;
+        // 从已导出文件里选，避免手打路径
+        static std::vector<std::string> files;
+        static int pick = -1;
+        if (ImGui::Button("扫描 exports/")) {
+            files.clear();
+            std::error_code ec;
+            for (auto it = std::filesystem::recursive_directory_iterator("exports", ec);
+                 !ec && it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
+                if (it->is_regular_file(ec)) files.push_back(it->path().generic_string());
+            }
+            std::sort(files.begin(), files.end());
+            pick = -1;
+        }
+        ImGui::SameLine();
+        ImGui::TextDisabled("找到 %d 个文件", static_cast<int>(files.size()));
+        if (!files.empty()) {
+            ImGui::SetNextItemWidth(-1);
+            if (ImGui::BeginCombo("##pickfile", pick >= 0 ? files[pick].c_str() : "（选择导出的文件）")) {
+                for (int i = 0; i < static_cast<int>(files.size()); ++i)
+                    if (ImGui::Selectable(files[i].c_str(), pick == i)) { pick = i; path.set(files[i]); }
+                ImGui::EndCombo();
+            }
+        }
         ui::formInput("文件路径", path, "如 exports/teacher/scores_20231_xxx.txt");
         if (ImGui::Button("导入") && hasClass()) {
             sm::Request r = base("teacher.import");

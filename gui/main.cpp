@@ -221,7 +221,8 @@ static void loginScreen(UiState& st) {
     ImGui::SetNextWindowSize(ImVec2(420, 0), ImGuiCond_Always);
     ImGui::Begin("学生成绩管理系统", nullptr,
                  ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse);
-    ImGui::TextDisabled("使用学号/工号登录 · 账号由管理员统一创建");
+    ImGui::TextDisabled("使用学号/工号登录");
+    ImGui::TextDisabled("账号由管理员统一创建");
     ImGui::Spacing();
     ImGui::TextUnformatted("账号");
     ImGui::SetNextItemWidth(-1);
@@ -246,6 +247,8 @@ static void loginScreen(UiState& st) {
                 if (st.app.peek(r.token, ctx)) lv = ctx.level;
                 st.enterAs(r.token, lv);
                 err.clear();
+                // 清空输入，避免退出后残留他人账号/密码
+                id[0] = 0; pwd[0] = 0;
             } else {
                 err = r.msg;
             }
@@ -300,12 +303,15 @@ static void mainScreen(UiState& st) {
     if (ImGui::BeginPopupModal("修改密码", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
         static ui::Buf oldP, newP, newP2;
         static std::string perr;
-        ImGui::TextUnformatted("旧密码"); ImGui::SameLine(120); ImGui::SetNextItemWidth(220);
-        ImGui::InputText("##o", oldP.data, sizeof(oldP.data), ImGuiInputTextFlags_Password);
-        ImGui::TextUnformatted("新密码"); ImGui::SameLine(120); ImGui::SetNextItemWidth(220);
-        ImGui::InputText("##n", newP.data, sizeof(newP.data), ImGuiInputTextFlags_Password);
-        ImGui::TextUnformatted("确认新密码"); ImGui::SameLine(120); ImGui::SetNextItemWidth(220);
-        ImGui::InputText("##n2", newP2.data, sizeof(newP2.data), ImGuiInputTextFlags_Password);
+        auto pwdRow = [](const char* label, ui::Buf& b, const char* id) {
+            ImGui::TextUnformatted(label);
+            ImGui::SameLine(130.0f);
+            ImGui::SetNextItemWidth(220.0f);
+            ImGui::InputText(id, b.data, sizeof(b.data), ImGuiInputTextFlags_Password);
+        };
+        pwdRow("旧密码", oldP, "##o");
+        pwdRow("新密码", newP, "##n");
+        pwdRow("确认新密码", newP2, "##n2");
         if (!perr.empty()) ImGui::TextColored(ImVec4(1, 0.4f, 0.4f, 1), "%s", perr.c_str());
         if (ImGui::Button("保存", ImVec2(100, 0))) {
             if (newP.str() != newP2.str()) {

@@ -914,10 +914,10 @@ void caseTeacherImportLoop() {
     CHECK_CODE(view, sm::Code::OK);
     CHECK(cell(view, findRow(view, "语文"), 1) == "88");
 
-    // 不存在的文件
+    // 不存在的文件：应返回 NOT_FOUND（而非含糊的“文件为空”）
     CHECK_CODE(call(app, tea.token, "teacher.import",
                     {{"grade", "2023"}, {"class", "1"}, {"file", "exports/nope.txt"}}),
-               sm::Code::Invalid);
+               sm::Code::NotFound);
     // 非本班
     CHECK_CODE(call(app, tea.token, "teacher.import",
                     {{"grade", "2023"}, {"class", "2"}, {"file", path}}),

@@ -182,7 +182,7 @@ struct ResultView {
     sm::Result last;
     bool has = false;
     void set(const sm::Result& r) { last = r; has = true; }
-    void render(const char* id, float maxHeight = 320.0f) {
+    void render(const char* id, float maxHeight = 320.0f, bool fill = false) {
         if (!has) return;
         // 自动加载等无消息的场景不显示状态行，避免满屏“完成”
         if (!last.msg.empty()) {
@@ -191,7 +191,11 @@ struct ResultView {
             else
                 ImGui::TextColored(ImVec4(0.95f, 0.4f, 0.4f, 1), "错误：%s", last.msg.c_str());
         }
-        if (!last.data.empty()) renderTable(last.data, id, maxHeight);
+        if (!last.data.empty()) {
+            float h = maxHeight;
+            if (fill) h = 1e6f;  // 交给 renderTable 用当前可用高度（自动出现滚动条）
+            renderTable(last.data, id, h);
+        }
     }
 };
 
@@ -241,12 +245,42 @@ inline void formCombo(const char* label, int* selected, const std::vector<std::s
 }
 
 // ---------------- 自测 / 样式辅助 ----------------
-inline ImGuiTabItemFlags debugTabFlag(int index) {
-    static const int want = [] {
+
+// 当前应被选中的标签页序号：SM_TAB 环境变量（自动自测）优先；
+// 否则读 Alt+1~9（键盘切页）。键盘选择仅在按键后 3 帧内有效，之后作废，
+// 以免“锁死”标签、使鼠标点击无法切换。
+inline int pendingTabIndex() {
+    static const int envWant = [] {
         const char* env = std::getenv("SM_TAB");
         return env ? std::atoi(env) : -1;
     }();
-    return want == index ? ImGuiTabItemFlags_SetSelected : 0;
+    if (envWant >= 0) return envWant;
+    static int pending = -1;
+    static int setFrame = -1;
+    static int lastFrame = -1;
+    const int fc = ImGui::GetFrameCount();
+    if (lastFrame != fc) {
+        lastFrame = fc;
+        if (ImGui::GetIO().KeyAlt) {
+            for (int k = 0; k < 9; ++k) {
+                if (ImGui::IsKeyPressed(static_cast<ImGuiKey>(ImGuiKey_1 + k))) {
+                    pending = k;
+                    setFrame = fc;
+                }
+            }
+        }
+        if (pending >= 0 && fc - setFrame > 3) pending = -1;
+    }
+    return pending;
+}
+
+inline ImGuiTabItemFlags debugTabFlag(int index) {
+    return pendingTabIndex() == index ? ImGuiTabItemFlags_SetSelected : 0;
+}
+
+// 标签栏下方的一行键盘提示（视觉弱化，不抢注意力）。
+inline void tabSwitchHint(int count) {
+    ImGui::TextDisabled("提示：按 Alt+1~%d 快速切换标签页", count);
 }
 
 inline bool dangerButton(const char* label) {

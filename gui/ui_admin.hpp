@@ -36,6 +36,7 @@ struct AdminPage {
             if (ImGui::BeginTabItem("备份恢复", nullptr, ui::debugTabFlag(4))) { tabBackup(); ImGui::EndTabItem(); }
             ImGui::EndTabBar();
         }
+        ui::tabSwitchHint(5);
         confirmModal();
         createModal();
     }
@@ -45,10 +46,12 @@ private:
         confirmText = text;
         pendingReq = r;
         confirmOpen = true;
-        ImGui::OpenPopup("确认操作");
+        // 不在此处 OpenPopup：本函数在子窗口 ID 栈内调用，与 confirmModal 的 ID 栈不一致，
+        // 会导致弹窗 ID 不匹配而不显示。改为在 confirmModal 内统一 Open。
     }
     void confirmModal() {
         if (!confirmOpen) return;
+        if (!ImGui::IsPopupOpen("确认操作")) ImGui::OpenPopup("确认操作");
         if (ImGui::BeginPopupModal("确认操作", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
             ImGui::TextWrapped("%s", confirmText.c_str());
             ImGui::Separator();
@@ -99,12 +102,21 @@ private:
         }
         ImGui::SameLine();
         if (ImGui::Button("新建账号")) createOpen = true;
-        rvUsers.render("users_tbl", 340.0f);
 
-        ui::sectionLabel("对账号操作（输入学号）");
+        // 左=列表（整高、可滚动），右=操作区（始终可见，不随行数增减被挤出屏幕）
         static ui::Buf tid;
+        float opsW = ImGui::GetContentRegionAvail().x * 0.30f;
+        if (opsW < 260.0f) opsW = 260.0f;
+        ImGui::BeginChild("##usersMain", ImVec2(-opsW - 8.0f, 0), false);
+        rvUsers.render("users_tbl", 1e6f);
+        ImGui::EndChild();
+        ImGui::SameLine();
+        ImGui::BeginChild("##usersOps", ImVec2(0, 0), true);
+        ui::sectionLabel("对账号操作");
+        ImGui::TextDisabled("输入学号后选择操作");
         ui::formInput("目标学号", tid);
-        if (ImGui::Button("重置密码")) {
+        ImGui::Spacing();
+        if (ImGui::Button("重置密码", ImVec2(-1, 0))) {
             if (tid.empty()) toast.push("请先输入学号", true);
             else {
                 sm::Request r = ui::req("admin.resetPassword");
@@ -112,8 +124,7 @@ private:
                 askConfirm("将把 " + tid.str() + " 的密码重置为 123456，确定？", r);
             }
         }
-        ImGui::SameLine();
-        if (ImGui::Button("停用")) {
+        if (ImGui::Button("停用", ImVec2(-1, 0))) {
             if (tid.empty()) toast.push("请先输入学号", true);
             else {
                 sm::Request r = ui::req("admin.setEnabled");
@@ -121,8 +132,7 @@ private:
                 askConfirm("停用后 " + tid.str() + " 将无法登录，确定？", r);
             }
         }
-        ImGui::SameLine();
-        if (ImGui::Button("启用")) {
+        if (ImGui::Button("启用", ImVec2(-1, 0))) {
             if (tid.empty()) { toast.push("请先输入学号", true); }
             else {
                 sm::Request r = ui::req("admin.setEnabled");
@@ -132,8 +142,13 @@ private:
                 if (res.ok) rvUsers.set(app.dispatch(token, ui::req("admin.listUsers")));
             }
         }
-        ImGui::SameLine();
-        if (ui::dangerButton("删除账号")) {
+        ImGui::Spacing();
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.55f, 0.18f, 0.18f, 1));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.70f, 0.24f, 0.24f, 1));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.45f, 0.12f, 0.12f, 1));
+        bool delClicked = ImGui::Button("删除账号", ImVec2(-1, 0));
+        ImGui::PopStyleColor(3);
+        if (delClicked) {
             if (tid.empty()) toast.push("请先输入学号", true);
             else {
                 sm::Request r = ui::req("admin.deleteUsers");
@@ -141,11 +156,13 @@ private:
                 askConfirm("将删除 " + tid.str() + " 及其全部数据（含成绩），不可撤销，确定？", r);
             }
         }
+        ImGui::EndChild();
     }
 
     void createModal() {
         if (createOpen) { ImGui::OpenPopup("新建账号"); createOpen = false; }
         if (!ImGui::BeginPopupModal("新建账号", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
+        ImGui::Dummy(ImVec2(ImGui::GetFontSize() * 17.0f, 0));  // 撑开宽度（随 DPI），避免输入框被挤没
         ui::formCombo("角色", &cRole, {"学生", "教师"});
         ui::formInput("学号/工号", cId, "如 S006 / T004");
         ui::formInput("姓名", cName);

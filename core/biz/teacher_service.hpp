@@ -219,7 +219,12 @@ public:
         Result acc = classAccess(c_, who, grade, cls);
         if (!acc.ok) return failOut(acc.code, acc.msg, joinQuery(req, {"grade", "class"}));
         ImportParse p = parseScoreFile(path, c_.settings.get());
-        if (!p.ok) return failOut(Code::Invalid, "文件解析失败: " + p.error, "file=" + path);
+        if (!p.ok) {
+            // 区分“文件不存在”与“内容有问题”，避免误导为“文件为空”
+            if (!file::exists(path))
+                return failOut(Code::NotFound, "找不到文件：" + path, "file=" + path);
+            return failOut(Code::Invalid, "文件解析失败: " + p.error, "file=" + path);
+        }
         return applyImport(c_, p.rows, [&](const std::string& sid) -> Result {
             const Student* s = c_.students.get(sid);
             if (!s) return Result::notFound("学生不存在");

@@ -19,6 +19,8 @@ inline std::vector<std::string> readLines(const std::string& path) {
     return lines;
 }
 
+inline bool exists(const std::string& path) { return std::ifstream(path, std::ios::binary).good(); }
+
 inline bool writeLines(const std::string& path, const std::vector<std::string>& lines) {
     std::ofstream out(path, std::ios::binary | std::ios::trunc);
     if (!out) return false;

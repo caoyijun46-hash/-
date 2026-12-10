@@ -36,6 +36,7 @@ struct StudentPage {
             if (ImGui::BeginTabItem("账号", nullptr, ui::debugTabFlag(3))) { tabAccount(); ImGui::EndTabItem(); }
             ImGui::EndTabBar();
         }
+        ui::tabSwitchHint(4);
     }
 
 private:

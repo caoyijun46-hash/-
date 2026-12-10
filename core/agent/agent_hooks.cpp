@@ -37,6 +37,24 @@ static std::string fromWireName(const std::string& wire) {
 std::string ActionTool::toWire(const std::string& action) { return toWireName(action); }
 std::string ActionTool::fromWire(const std::string& wire) { return fromWireName(wire); }
 
+// 已知参数的取值约束（作为 JSON Schema 的 description/enum），避免模型传非法值。
+// 例：level 只接受 "1/2/3"，传 "student" 会被后端过滤成空结果。
+static std::string paramExtra(const std::string& name) {
+    if (name == "level")
+        return ",\"enum\":[\"1\",\"2\",\"3\"],\"description\":\"1=学生,2=教师,3=管理员（仅数字）\"";
+    if (name == "enabled")
+        return ",\"enum\":[\"1\",\"0\"],\"description\":\"1=启用,0=停用\"";
+    if (name == "gender")
+        return ",\"enum\":[\"男\",\"女\"]";
+    if (name == "order")
+        return ",\"enum\":[\"desc\",\"asc\"],\"description\":\"desc=降序,asc=升序\"";
+    if (name == "kind")
+        return ",\"description\":\"scores=成绩单,ranking=排名表,info=学生信息,stats=统计报表\"";
+    if (name == "course" || name == "subject")
+        return ",\"description\":\"科目名，须与系统已有科目完全一致，如 语文\"";
+    return "";
+}
+
 // 把参数声明解析为 OpenAI function.parameters（JSON Schema）
 static std::string paramsSchema(const std::vector<std::string>& params, std::string& requiredJson) {
     std::string props = "{";
@@ -51,7 +69,7 @@ static std::string paramsSchema(const std::vector<std::string>& params, std::str
         if (name.find('{') != std::string::npos || name.find('=') != std::string::npos) continue;
         if (!firstProp) props += ",";
         firstProp = false;
-        props += "\"" + jsonEscape(name) + "\":{\"type\":\"string\"}";
+        props += "\"" + jsonEscape(name) + "\":{\"type\":\"string\"" + paramExtra(name) + "}";
         if (!optional) {
             if (!firstReq) requiredJson += ",";
             firstReq = false;
