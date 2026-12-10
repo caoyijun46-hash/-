@@ -1,0 +1,76 @@
+# 内置自然语言助手（Agent）接入说明
+
+> 助手 **内置在 GUI 里**（主界面右上「自然语言助手」面板），不是外部独立 agent 进程。
+> 它通过 **一个可插拔的 LLM 对话接口** 与语言模型通信，接口由外部提供。
+
+## 1. 分层
+
+```
+gui/main.cpp（UI 面板 ui_assistant.hpp）
+        │  用户输入自然语言
+        ▼
+core/agent/assistant.{hpp,cpp}      Assistant：维护对话历史、跑工具调用循环（≤6 轮）
+        │  请求：messages + toolsJson
+        ▼
+core/agent/agent_hooks.hpp          LlmClient 抽象（外部实现）
+        │
+        ▼
+core/agent/http_llm_client.{hpp,cpp}  OpenAI 兼容 HTTP 实现（WinHTTP）
+        │  工具调用结果
+        ▼
+core/agent/agent_hooks.cpp           ActionTool::invoke → App::dispatch(token, ...)
+```
+
+**关键点：助手没有任何特权。** 它只能调用 `system.actions` 里不高于当前登录等级的动作，
+且走的是同一个 `App::dispatch`，权限判定与手动点击完全一致。
+
+## 2. 配置（外部提供）
+
+在 `data/agent.ini` 写入：
+
+```ini
+endpoint=https://<你的服务地址>/v1/chat/completions
+key=<你的密钥>
+model=<模型名>
+```
+
+- 未配置 `endpoint` 时，助手下方面板提示「未配置语言模型接口」，其余功能不受影响。
+- key 只用于请求头，不写入日志（遵守项目规则）。
+
+## 3. 接口契约（LlmClient）
+
+```cpp
+struct ChatMessage { std::string role;      // "system" | "user" | "assistant" | "tool"
+                     std::string content;
+                     std::string toolName; };
+
+struct ToolCall { std::string name;
+                  std::unordered_map<std::string,std::string> args; };
+
+struct ChatResponse { std::string assistantText;          // 给用户看的回复
+                      std::vector<ToolCall> toolCalls; }; // 需要执行的动作
+
+class LlmClient {
+    virtual ChatResponse chat(const std::vector<ChatMessage>& history,
+                              const std::string& toolsJson) = 0;
+};
+```
+
+- `toolsJson` = `[{"name":"teacher.setScore","description":"...","params":["id","subject","value"]}, ...]`
+- 要接入别的协议（Anthropic、自有 HTTP、本地模型），**只需再实现一个 `LlmClient`**，
+  UI 与业务不动。
+
+## 4. 注册自定义实现
+
+`gui/main.cpp` 的 `UiState::enterAs` 中按配置构造：
+
+```cpp
+if (!ep.empty()) cli = std::make_unique<sm::agent::HttpLlmClient>(ep, key, model);
+// 换成自己的实现：std::make_unique<MyLlmClient>(...);
+```
+
+## 5. 已验证
+
+`tests/agent_mock_test.cpp` 用脚本化的 Mock LlmClient 验证了完整工具循环
+（自然语言 → 工具调用 → dispatch → 结果回填 → 最终回答），无需网络。
+构建：`build_tests.bat`。
