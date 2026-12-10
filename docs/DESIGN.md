@@ -91,7 +91,7 @@ Result     dispatch(token, Request); // 一切业务的唯一入口
 
 | 层 | 校验 |
 |---|---|
-| 网关 | 签名、过期、用户存在、enabled、level→Biz |
+| 网关 | 签名、过期、用户存在、enabled、level→Biz；**拒绝也记 FAIL 日志**（actorId 未知记为 `?`） |
 | 业务 | 授权（student 仅自己；teacher 仅本班；admin 全部）+ 输入合法性 |
 | 数据 | 科目存在、分数区间、id 唯一、引用存在 |
 
@@ -146,13 +146,13 @@ Result     dispatch(token, Request); // 一切业务的唯一入口
 | `admin.createUsers` | `{count, r{i}.id/name/gender/phone/grade/class/classes/password}` | 批量原子；level 仅 Student/Teacher；默认密码 123456 |
 | `admin.deleteUsers` | `{count, r{i}.id}` | 批量；不可删管理员；级联删 Person+Score |
 | `admin.setEnabled` | `{count, r{i}.id, r{i}.enabled}` | 批量；不可停用管理员 |
-| `admin.resetPassword` | `{count, r{i}.id, r{i}.newPassword}` 或 `{id:"*"}` | 不可重置管理员 |
+| `admin.resetPassword` | `{count, r{i}.id, newPassword?}`，或逐条 `r{i}.newPassword`，或 `{id:"*"}` | 逐条密码优先于顶层；缺省 123456；不可重置管理员 |
 | `admin.editPerson` | `{id,name?,gender?,phone?,grade?,class?,classes?}` | 单条；角色由后端解析；学生 grade/class 成对；教师 classes |
 | `admin.setScore` | `{id,subject,value}` | 任意学生；受区间约束 |
 | `admin.delScore` | `{id,subject}` | 任意学生 |
 | `admin.setScoreSheet` | `{id, "科目":"分", ...}` | 传到的覆盖、没传不动；原子 |
 | `admin.setKey` | `{key}` | 改后所有令牌失效；日志不记 key 值 |
-| `admin.setTtl` | `{ttl}` | 正整数；仅新令牌 |
+| `admin.setTtl` | `{ttl}` | 正整数（建议 ≥60）；仅新令牌 |
 | `admin.subject.add` | `{name,min,max,credit}` | 名字禁含 `\| : , ; =`；重名 CONFLICT |
 | `admin.subject.edit` | `{name,min?,max?,credit?}` | 改 min/max 把超限分数钳到边界并写回；返回钳改条数 |
 | `admin.subject.del` | `{name}` | 全量删所有学生该科成绩；至少保留一个科目 |
@@ -177,7 +177,7 @@ Result     dispatch(token, Request); // 一切业务的唯一入口
 - 格式 `time|actorId|level|funcName|OK/FAIL|detail`；前 5 个 `|` 之后整体为 detail，detail 内禁 `|`。
 - `time` 为现实时间 `YYYY-MM-DD HH:MM:SS`。
 - `detail` 由每个业务自己拼，无统一 schema。
-- 成功与失败都记（guard 统一落）。
+- 成功与失败都记：业务层由 guard 统一落；**网关层拒绝（无效令牌、过期、禁用、权限不足、未知动作）也落 FAIL**。
 
 ## 8. 备份 / 恢复
 

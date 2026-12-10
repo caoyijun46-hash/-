@@ -149,10 +149,17 @@ public:
             return failOut(Code::Invalid, "count 无效", "");
         auto items = collectBatch(req, count);
         std::vector<std::string> errors;
+        std::vector<bool> wants(count, false);
         for (int i = 0; i < count; ++i) {
+            const std::string& ev = items[i].enabled;
+            if (ev != "1" && ev != "0" && ev != "true" && ev != "false") {
+                errors.push_back(items[i].id + ": enabled 取值非法（应为 0/1）");
+                continue;
+            }
+            bool want = (ev == "1" || ev == "true");
+            wants[i] = want;
             const User* u = c_.users.get(items[i].id);
             if (!u) { errors.push_back(items[i].id + ": 账号不存在"); continue; }
-            bool want = (items[i].enabled == "1" || items[i].enabled == "true");
             if (u->level == Level::Admin && !want)
                 errors.push_back(items[i].id + ": 管理员账号不可停用");
         }
@@ -160,7 +167,7 @@ public:
 
         for (int i = 0; i < count; ++i) {
             User* u = c_.users.get(items[i].id);
-            u->enabled = (items[i].enabled == "1" || items[i].enabled == "true");
+            u->enabled = wants[i];
         }
         c_.users.save(paths::userFile());
         Table t = makeTable({"学号", "结果"});
@@ -169,11 +176,10 @@ public:
     }
 
     // ---------- 批量重置密码 ----------
+    // 顶层 newPassword 为统一密码；若提供 r{i}.newPassword 则逐条覆盖（同样受 ≥6 位约束）。
     Outcome resetPassword(const AuthCtx&, const Request& req) {
         std::vector<std::string> ids;
-        std::string pwd = req.get("newPassword");
-        if (pwd.empty()) pwd = "123456";
-        if (pwd.size() < 6) return failOut(Code::Invalid, "新密码至少 6 位", "");
+        std::string topPwd = req.get("newPassword");
 
         if (req.get("id") == "*") {
             for (const User& u : c_.users.all())
@@ -184,12 +190,22 @@ public:
                 return failOut(Code::Invalid, "count 无效", "");
             ids = collectIds(req, count);
         }
+
+        // 计算每个账号的最终密码
+        std::vector<std::string> pwds(ids.size());
+        for (size_t i = 0; i < ids.size(); ++i) {
+            std::string p = req.get("r" + std::to_string(i) + ".newPassword");
+            if (p.empty()) p = topPwd;
+            if (p.empty()) p = "123456";
+            if (p.size() < 6) return failOut(Code::Invalid, "新密码至少 6 位", "id=" + ids[i]);
+            pwds[i] = p;
+        }
         for (const auto& id : ids) {
             const User* u = c_.users.get(id);
             if (!u) return failOut(Code::NotFound, id + ": 账号不存在", "id=" + id);
             if (u->level == Level::Admin) return failOut(Code::Denied, "不可重置管理员密码", "id=" + id);
         }
-        for (const auto& id : ids) c_.users.get(id)->password = pwd;
+        for (size_t i = 0; i < ids.size(); ++i) c_.users.get(ids[i])->password = pwds[i];
         c_.users.save(paths::userFile());
         Table t = makeTable({"学号", "结果"});
         for (const auto& id : ids) addRow(t, {id, "密码已重置"});
@@ -317,8 +333,8 @@ public:
     }
     Outcome setTtl(const AuthCtx&, const Request& req) {
         long long ttl = 0;
-        if (!util::parseLL(req.get("ttl"), ttl) || ttl < 60)
-            return failOut(Code::Invalid, "ttl 需为 ≥60 的整数", "");
+        if (!util::parseLL(req.get("ttl"), ttl) || ttl <= 0)
+            return failOut(Code::Invalid, "ttl 需为正整数", "");
         c_.settings.get().ttl = ttl;
         c_.settings.save(paths::configFile());
         return okOut("有效期已更新", {}, "ttl=" + std::to_string(ttl));

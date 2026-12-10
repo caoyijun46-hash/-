@@ -40,21 +40,22 @@ public:
         Student* s = c_.students.get(id);
         if (!s) return failOut(Code::NotFound, "学生不存在", "id=" + id);
 
+        // 先整体校验，全部通过再写入，避免部分更新（改了一半就报错）
         if (req.has("name")) {
             std::string e = validNameError(req.get("name"));
             if (!e.empty()) return failOut(Code::Invalid, e, "id=" + id);
-            s->name = util::trim(req.get("name"));
         }
         if (req.has("gender")) {
             std::string e = validGenderError(req.get("gender"));
             if (!e.empty()) return failOut(Code::Invalid, e, "id=" + id);
-            s->gender = req.get("gender");
         }
         if (req.has("phone")) {
             std::string e = validPhoneError(req.get("phone"));
             if (!e.empty()) return failOut(Code::Invalid, e, "id=" + id);
-            s->phone = req.get("phone");
         }
+        if (req.has("name")) s->name = util::trim(req.get("name"));
+        if (req.has("gender")) s->gender = req.get("gender");
+        if (req.has("phone")) s->phone = req.get("phone");
         c_.students.save(paths::studentFile());
         Table t = makeTable({"id", "name", "gender", "phone", "grade", "class"});
         addRow(t, {s->id, s->name, s->gender, s->phone, std::to_string(s->classInfo.grade),

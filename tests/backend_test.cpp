@@ -640,6 +640,12 @@ void caseTeacherEditStudent() {
     auto badPhone = call(app, tea.token, "teacher.editStudent",
                          {{"id", "S001"}, {"phone", "123"}});
     CHECK_CODE(badPhone, sm::Code::Invalid);
+    // 回归：name 合法但 phone 非法时，name 不能被写入（部分更新必须原子）
+    auto mixed = call(app, tea.token, "teacher.editStudent",
+                      {{"id", "S001"}, {"name", "不该生效"}, {"phone", "123"}});
+    CHECK_CODE(mixed, sm::Code::Invalid);
+    auto afterMixed = call(app, tea.token, "person.info", {{"id", "S001"}});
+    CHECK(cell(afterMixed, findRow(afterMixed, "name"), 1) != "不该生效");
     // phone 不传也可以（部分更新）
     auto rename = call(app, tea.token, "teacher.editStudent", {{"id", "S001"}, {"name", "张三丰"}});
     CHECK_CODE(rename, sm::Code::OK);
@@ -1160,6 +1166,12 @@ void caseAdminSetEnabled() {
                         {"r1.enabled", "0"}});
     CHECK_CODE(atomic, sm::Code::Invalid);
     CHECK(app.login("S002", "123456").ok);
+
+    // 非法 enabled 取值（回归：曾把任意字符串都当停用）
+    auto badVal = call(app, adm.token, "admin.setEnabled",
+                       {{"count", "1"}, {"r0.id", "S002"}, {"r0.enabled", "banana"}});
+    CHECK_CODE(badVal, sm::Code::Invalid);
+    CHECK(app.login("S002", "123456").ok);  // 未被停用
 }
 
 void caseAdminResetPassword() {
@@ -1173,6 +1185,13 @@ void caseAdminResetPassword() {
                       {{"count", "1"}, {"r0.id", "S002"}, {"newPassword", "newpass1"}});
     CHECK_CODE(reset, sm::Code::OK);
     CHECK(app.login("S002", "newpass1").ok);
+
+    // 逐条密码 r{i}.newPassword（回归：曾被忽略，回落到默认 123456）
+    auto perItem = call(app, adm.token, "admin.resetPassword",
+                        {{"count", "1"}, {"r0.id", "S004"}, {"r0.newPassword", "abcdef"}});
+    CHECK_CODE(perItem, sm::Code::OK);
+    CHECK(app.login("S004", "abcdef").ok);
+    CHECK(!app.login("S004", "123456").ok);
     CHECK(!app.login("S002", "123456").ok);
 
     // 不可重置管理员
@@ -1510,14 +1529,14 @@ void caseAdminLogsQueryExportClear() {
     CHECK_CODE(all, sm::Code::OK);
     CHECK(cell(all, 0, 0) == "时间");
     CHECK(cell(all, 0, 4) == "结果");
-    // 实际落盘：A001 登录、S001 登录、person.info、changePassword 共 4 条。
-    // 网关层的“权限不足”拒绝不写日志 —— 见 KNOWN-3。
-    CHECK(countLogRows(all) == 4);
+    // 实际落盘：A001 登录、S001 登录、person.info、teacher.students(网关拒绝)、
+    // changePassword 共 5 条 —— 网关层拒绝也写日志（成功/失败都记）。
+    CHECK(countLogRows(all) == 5);
 
     // 按账号过滤
     auto byActor = call(app, adm.token, "admin.logs.query", {{"actorId", "S001"}});
     CHECK_CODE(byActor, sm::Code::OK);
-    CHECK(countLogRows(byActor) == 3);
+    CHECK(countLogRows(byActor) == 4);
     for (size_t i = 1; i < byActor.data.size(); ++i) CHECK(cell(byActor, i, 1) == "S001");
 
     // 按动作过滤（已落盘的业务失败：changePassword）
@@ -1527,10 +1546,10 @@ void caseAdminLogsQueryExportClear() {
     CHECK(countLogRows(byFunc) == 1);
     CHECK(cell(byFunc, 1, 4) == "FAIL");
 
-    // 按结果过滤：失败都记（业务层失败；网关层拒绝见 KNOWN-3）
+    // 按结果过滤：失败都记（含网关层权限拒绝）
     auto fails = call(app, adm.token, "admin.logs.query", {{"result", "FAIL"}});
     CHECK_CODE(fails, sm::Code::OK);
-    CHECK(countLogRows(fails) == 1);
+    CHECK(countLogRows(fails) == 2);
     for (size_t i = 1; i < fails.data.size(); ++i) CHECK(cell(fails, i, 4) == "FAIL");
 
     // 关键词匹配 funcName 或 detail

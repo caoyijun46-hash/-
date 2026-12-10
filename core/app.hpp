@@ -65,22 +65,37 @@ public:
 
     // ---- 统一分发 ----
     Result dispatch(const std::string& token, const Request& req) {
+        // 网关层拒绝也要留痕：成功与失败都记日志（与 DESIGN 第 5/7 节一致）。
+        auto reject = [&](Code code, const std::string& msg, const std::string& actor,
+                          Level lv) -> Result {
+            LogEntry e;
+            e.time = util::nowString();
+            e.actorId = actor;
+            e.level = lv;
+            e.funcName = req.action.empty() ? "-" : req.action;
+            e.ok = false;
+            e.detail = "gateway: " + msg;
+            logs_.append(e);
+            return Result::make(code, msg);
+        };
+
         AuthCtx who;
         if (!token::verify(token, settings_.get().key, who)) {
-            return Result::make(Code::Denied, "令牌无效或已过期，请重新登录");
+            return reject(Code::Denied, "令牌无效或已过期，请重新登录", "?", Level::Student);
         }
         const User* u = users_.get(who.id);
-        if (!u) return Result::make(Code::Denied, "账号不存在，请重新登录");
-        if (!u->enabled) return Result::make(Code::Denied, "账号已被禁用");
+        if (!u) return reject(Code::Denied, "账号不存在，请重新登录", who.id, who.level);
+        if (!u->enabled) return reject(Code::Denied, "账号已被禁用", who.id, who.level);
         if (static_cast<int>(u->level) > static_cast<int>(who.level)) {
-            return Result::make(Code::Denied, "令牌权限异常");
+            return reject(Code::Denied, "令牌权限异常", who.id, who.level);
         }
 
         auto it = routes_.find(req.action);
-        if (it == routes_.end()) return Result::make(Code::Invalid, "未知操作: " + req.action);
+        if (it == routes_.end())
+            return reject(Code::Invalid, "未知操作: " + req.action, who.id, who.level);
         const Route& route = it->second;
         if (static_cast<int>(who.level) < static_cast<int>(route.spec.level)) {
-            return Result::make(Code::Denied, "权限不足");
+            return reject(Code::Denied, "权限不足", who.id, who.level);
         }
 
         biz::Outcome o;
