@@ -25,11 +25,11 @@ struct AdminPage {
     void render() {
         if (!loadedOnce) { loadedOnce = true; app.dispatch(token, ui::req("admin.listUsers")); }
         if (ImGui::BeginTabBar("admin_tabs")) {
-            if (ImGui::BeginTabItem("账号管理")) { tabUsers(); ImGui::EndTabItem(); }
-            if (ImGui::BeginTabItem("成绩管理")) { tabScores(); ImGui::EndTabItem(); }
-            if (ImGui::BeginTabItem("科目配置")) { tabSubjects(); ImGui::EndTabItem(); }
-            if (ImGui::BeginTabItem("日志")) { tabLogs(); ImGui::EndTabItem(); }
-            if (ImGui::BeginTabItem("备份恢复")) { tabBackup(); ImGui::EndTabItem(); }
+            if (ImGui::BeginTabItem("账号管理", nullptr, ui::debugTabFlag(0))) { tabUsers(); ImGui::EndTabItem(); }
+            if (ImGui::BeginTabItem("成绩管理", nullptr, ui::debugTabFlag(1))) { tabScores(); ImGui::EndTabItem(); }
+            if (ImGui::BeginTabItem("科目配置", nullptr, ui::debugTabFlag(2))) { tabSubjects(); ImGui::EndTabItem(); }
+            if (ImGui::BeginTabItem("日志", nullptr, ui::debugTabFlag(3))) { tabLogs(); ImGui::EndTabItem(); }
+            if (ImGui::BeginTabItem("备份恢复", nullptr, ui::debugTabFlag(4))) { tabBackup(); ImGui::EndTabItem(); }
             ImGui::EndTabBar();
         }
         confirmModal();

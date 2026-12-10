@@ -1,6 +1,7 @@
 // ui_common.hpp — GUI 公共件：中文字体、表格渲染、消息提示、输入缓存。
 #pragma once
 
+#include <cstdlib>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -31,14 +32,14 @@ struct MessageBox {
 };
 
 // 一行表格：直接渲染 sm::Table。
-inline void renderTable(const sm::Table& t, const char* id) {
+inline void renderTable(const sm::Table& t, const char* id, float maxHeight = 320.0f) {
     if (t.empty()) {
         ImGui::TextDisabled("（无数据）");
         return;
     }
     float avail = ImGui::GetContentRegionAvail().y;
-    float height = avail < 320.0f ? avail : 320.0f;
-    if (height < 140.0f) height = 140.0f;
+    float height = avail < maxHeight ? avail : maxHeight;
+    if (height < 120.0f) height = 120.0f;
     if (ImGui::BeginTable(id, static_cast<int>(t[0].size()),
                           ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg |
                               ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollY |
@@ -62,13 +63,13 @@ struct ResultView {
     sm::Result last;
     bool has = false;
     void set(const sm::Result& r) { last = r; has = true; }
-    void render(const char* id) {
+    void render(const char* id, float maxHeight = 320.0f) {
         if (!has) return;
         if (last.ok)
             ImGui::TextColored(ImVec4(0.3f, 0.8f, 0.4f, 1), "%s", last.msg.empty() ? "完成" : last.msg.c_str());
         else
             ImGui::TextColored(ImVec4(0.95f, 0.4f, 0.4f, 1), "错误：%s", last.msg.c_str());
-        if (!last.data.empty()) renderTable(last.data, id);
+        if (!last.data.empty()) renderTable(last.data, id, maxHeight);
     }
 };
 
@@ -126,6 +127,15 @@ inline void formCombo(const char* label, const char* preview, std::initializer_l
         ImGui::EndCombo();
     }
     ImGui::PopID();
+}
+
+// 自测辅助：SM_TAB=<标签名> 时，启动前几帧强制选中该标签页（仅用于无头截图自测）
+inline ImGuiTabItemFlags debugTabFlag(int index) {
+    static const int want = [] {
+        const char* env = std::getenv("SM_TAB");
+        return env ? std::atoi(env) : -1;
+    }();
+    return want == index ? ImGuiTabItemFlags_SetSelected : 0;
 }
 
 // 表单按钮行：统一缩进，按钮同一行

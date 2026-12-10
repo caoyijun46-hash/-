@@ -27,10 +27,10 @@ struct StudentPage {
     void render() {
         autoLoad();
         if (ImGui::BeginTabBar("student_tabs")) {
-            if (ImGui::BeginTabItem("个人信息")) { tabInfo(); ImGui::EndTabItem(); }
-            if (ImGui::BeginTabItem("我的成绩")) { tabScores(); ImGui::EndTabItem(); }
-            if (ImGui::BeginTabItem("学业统计")) { tabStats(); ImGui::EndTabItem(); }
-            if (ImGui::BeginTabItem("导出与记录")) { tabExport(); ImGui::EndTabItem(); }
+            if (ImGui::BeginTabItem("个人信息", nullptr, ui::debugTabFlag(0))) { tabInfo(); ImGui::EndTabItem(); }
+            if (ImGui::BeginTabItem("我的成绩", nullptr, ui::debugTabFlag(1))) { tabScores(); ImGui::EndTabItem(); }
+            if (ImGui::BeginTabItem("学业统计", nullptr, ui::debugTabFlag(2))) { tabStats(); ImGui::EndTabItem(); }
+            if (ImGui::BeginTabItem("导出与记录", nullptr, ui::debugTabFlag(3))) { tabExport(); ImGui::EndTabItem(); }
             ImGui::EndTabBar();
         }
     }

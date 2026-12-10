@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "ui_common.hpp"
+#include "ui_chart.hpp"
 #include "../core/app.hpp"
 
 namespace ui {
@@ -97,10 +98,10 @@ struct TeacherPage {
         }
         ImGui::Separator();
         if (ImGui::BeginTabBar("teacher_tabs")) {
-            if (ImGui::BeginTabItem("学生管理")) { tabStudents(); ImGui::EndTabItem(); }
-            if (ImGui::BeginTabItem("成绩录入")) { tabScores(); ImGui::EndTabItem(); }
-            if (ImGui::BeginTabItem("排名与统计")) { tabStats(); ImGui::EndTabItem(); }
-            if (ImGui::BeginTabItem("导入导出")) { tabIO(); ImGui::EndTabItem(); }
+            if (ImGui::BeginTabItem("学生管理", nullptr, ui::debugTabFlag(0))) { tabStudents(); ImGui::EndTabItem(); }
+            if (ImGui::BeginTabItem("成绩录入", nullptr, ui::debugTabFlag(1))) { tabScores(); ImGui::EndTabItem(); }
+            if (ImGui::BeginTabItem("排名与统计", nullptr, ui::debugTabFlag(2))) { tabStats(); ImGui::EndTabItem(); }
+            if (ImGui::BeginTabItem("导入导出", nullptr, ui::debugTabFlag(3))) { tabIO(); ImGui::EndTabItem(); }
             ImGui::EndTabBar();
         }
     }
@@ -162,7 +163,14 @@ private:
 
     void tabStats() {
         static int orderIdx = 0;
+        static bool statsLoaded = false;
         static ui::Buf subj;
+        if (!statsLoaded && hasClass()) {
+            statsLoaded = true;
+            rvRank.set(app.dispatch(token, base("teacher.ranking")));
+            rvStats.set(app.dispatch(token, base("teacher.stats")));
+            rvDist.set(app.dispatch(token, base("stats.distribution")));
+        }
         ui::formInput("排名科目（空=总分）", subj, false);
         ui::formCombo("排序", orderIdx == 0 ? "降序" : "升序", {"降序", "升序"}, &orderIdx);
         if (ImGui::Button("生成排名") && hasClass()) {
@@ -171,13 +179,29 @@ private:
             r.params["order"] = orderIdx == 0 ? "desc" : "asc";
             rvRank.set(app.dispatch(token, r));
         }
-        rvRank.render("rank_tbl");
+        rvRank.render("rank_tbl", 200.0f);
         ImGui::Separator();
         if (ImGui::Button("班级各科统计") && hasClass()) rvStats.set(app.dispatch(token, base("teacher.stats")));
         ImGui::SameLine();
         if (ImGui::Button("分数段分布") && hasClass()) rvDist.set(app.dispatch(token, base("stats.distribution")));
-        rvStats.render("stats_tbl");
-        rvDist.render("dist_tbl");
+        rvStats.render("stats_tbl", 200.0f);
+        if (rvDist.has && rvDist.last.ok && rvDist.last.data.size() > 1) {
+            ImGui::Separator();
+            float w = ImGui::GetContentRegionAvail().x - 16.0f;
+            if (w < 640.0f) w = 640.0f;
+            float half = (w - 12.0f) * 0.5f;
+            ImGui::BeginGroup();
+            ImGui::Text("分数段柱状图");
+            ui::barChart(rvDist.last.data, ImVec2(half, 210));
+            ImGui::EndGroup();
+            ImGui::SameLine();
+            ImGui::BeginGroup();
+            ImGui::Text("分数段占比饼图");
+            ui::pieChart(rvDist.last.data, ImVec2(half, 210));
+            ImGui::EndGroup();
+        } else {
+            rvDist.render("dist_tbl");
+        }
     }
 
     void tabIO() {
