@@ -461,7 +461,7 @@ void caseScoreView() {
     // 管理员任意学生
     CHECK_CODE(call(app, adm.token, "score.view", {{"id", "S004"}}), sm::Code::OK);
 
-    // 学生把科目筛选传入 score.view 不影响权限：默认只读本人
+    // 学生传本人 id 仍放行：仍只读本人
     auto otherStu = call(app, stu.token, "score.view", {{"id", "S001"}});
     CHECK_CODE(otherStu, sm::Code::OK);
 }
