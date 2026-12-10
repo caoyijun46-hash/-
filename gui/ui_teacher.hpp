@@ -243,7 +243,15 @@ private:
 
     void tabStats() {
         ui::pageHeader("排名与统计", "切换子视图查看排名 / 各科统计 / 分数分布");
-        static int sub = 0;
+        static int sub = [] { const char* e = std::getenv("SM_SUB"); return e ? std::atoi(e) : 0; }();
+        static bool subLoaded[3] = {false, false, false};
+        auto loadSub = [&](int i) {
+            if (!hasClass()) return;
+            if (i == 0) rvRank.set(app.dispatch(token, base("teacher.ranking")));
+            else if (i == 1) rvStats.set(app.dispatch(token, base("teacher.stats")));
+            else rvDist.set(app.dispatch(token, base("stats.distribution")));
+        };
+        if (!subLoaded[sub]) { subLoaded[sub] = true; loadSub(sub); }
         const char* subs[] = {"总分排名", "各科统计", "分数分布"};
         for (int i = 0; i < 3; ++i) {
             if (i) ImGui::SameLine();
@@ -290,7 +298,7 @@ private:
                 float half = (w - 12.0f) * 0.5f;
                 ImGui::BeginGroup(); ImGui::Text("分数段柱状图"); ui::barChart(rvDist.last.data, ImVec2(half, 210)); ImGui::EndGroup();
                 ImGui::SameLine();
-                ImGui::BeginGroup(); ImGui::Text("分数段占比（人次）"); ui::pieChart(rvDist.last.data, ImVec2(half, 210)); ImGui::EndGroup();
+                ImGui::BeginGroup(); ImGui::Text("分数段分布（人次）"); ui::distributionBar(rvDist.last.data, ImVec2(half, 120)); ImGui::EndGroup();
             } else {
                 rvDist.render("dist_tbl");
             }
