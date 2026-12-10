@@ -58,6 +58,16 @@ inline void renderTable(const sm::Table& t, const char* id, float maxHeight = 32
     }
 }
 
+// 倒序渲染（最新行在上，不改原数据）
+inline void renderTableReversed(const sm::Table& t, const char* id, float maxHeight = 420.0f) {
+    if (t.empty()) { ImGui::TextDisabled("（无数据）"); return; }
+    sm::Table rev;
+    rev.reserve(t.size());
+    rev.push_back(t[0]);
+    for (size_t i = t.size(); i-- > 1;) rev.push_back(t[i]);
+    renderTable(rev, id, maxHeight);
+}
+
 // 结果提示（成功绿色 / 失败红色）
 struct ResultView {
     sm::Result last;
@@ -72,6 +82,16 @@ struct ResultView {
         if (!last.data.empty()) renderTable(last.data, id, maxHeight);
     }
 };
+
+// 结果提示 + 倒序表格（日志用：最新在最上）
+inline void renderResultReversed(const ResultView& rv, const char* id) {
+    if (!rv.has) return;
+    if (rv.last.ok)
+        ImGui::TextColored(ImVec4(0.3f, 0.8f, 0.4f, 1), "%s", rv.last.msg.empty() ? "完成" : rv.last.msg.c_str());
+    else
+        ImGui::TextColored(ImVec4(0.95f, 0.4f, 0.4f, 1), "错误：%s", rv.last.msg.c_str());
+    if (!rv.last.data.empty()) renderTableReversed(rv.last.data, id);
+}
 
 // 输入参数容器：把 UI 输入映射成 Request.params
 struct Params {
@@ -141,5 +161,7 @@ inline ImGuiTabItemFlags debugTabFlag(int index) {
 // 表单按钮行：统一缩进，按钮同一行
 inline void formButtonsBegin() { ImGui::Dummy(ImVec2(0, 2)); }
 inline void formButtonRow() { ImGui::NewLine(); }
+
+
 
 }  // namespace ui

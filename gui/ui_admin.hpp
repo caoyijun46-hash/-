@@ -165,6 +165,8 @@ private:
     // ---------------- 科目 ----------------
     void tabSubjects() {
         static ui::ResultView rv;
+        static bool loaded = false;
+        if (!loaded) { loaded = true; rv.set(app.dispatch(token, ui::req("admin.subject.list"))); }
         if (ImGui::Button("刷新科目列表")) rv.set(app.dispatch(token, ui::req("admin.subject.list")));
         rv.render("subj_tbl");
 
@@ -173,15 +175,17 @@ private:
         ui::formInput("最低分", gSubjMin, false);
         ui::formInput("最高分", gSubjMax, false);
         ui::formInput("学分", gSubjCr, false);
-        if (ImGui::Button("新增科目")) rv.set(app.dispatch(token, subjReq("admin.subject.add")));
+        bool changed = false;
+        if (ImGui::Button("新增科目")) { rv.set(app.dispatch(token, subjReq("admin.subject.add"))); changed = true; }
         ImGui::SameLine();
-        if (ImGui::Button("修改科目")) rv.set(app.dispatch(token, subjReq("admin.subject.edit")));
+        if (ImGui::Button("修改科目")) { rv.set(app.dispatch(token, subjReq("admin.subject.edit"))); changed = true; }
         ImGui::SameLine();
         if (ImGui::Button("删除科目")) {
             sm::Request r = ui::req("admin.subject.del");
             r.params["name"] = gSubjName.str();
             askConfirm("删除科目 " + gSubjName.str() + " 会删除全部学生的该科成绩，确定？", r);
         }
+        (void)changed;
     }
     sm::Request subjReq(const char* action) {
         sm::Request r = ui::req(action);
@@ -196,6 +200,9 @@ private:
     void tabLogs() {
         static ui::Buf kw;
         static ui::ResultView rv;
+        static bool loaded = false;
+        if (!loaded) { loaded = true; rv.set(app.dispatch(token, ui::req("admin.logs.query"))); }
+
         ui::formInput("关键词", kw, false);
         if (ImGui::Button("查询日志")) {
             sm::Request r = ui::req("admin.logs.query");
@@ -206,12 +213,14 @@ private:
         if (ImGui::Button("导出日志")) rv.set(app.dispatch(token, ui::req("admin.logs.export")));
         ImGui::SameLine();
         if (ImGui::Button("清空日志")) askConfirm("将清空全部日志（清除动作本身仍会记录），确定？", ui::req("admin.logs.clear"));
-        rv.render("logs_tbl");
+        ui::renderResultReversed(rv, "logs_tbl");
     }
 
     // ---------------- 备份 ----------------
     void tabBackup() {
         static ui::ResultView rv;
+        static bool loaded = false;
+        if (!loaded) { loaded = true; rv.set(app.dispatch(token, ui::req("admin.backupList"))); }
         if (ImGui::Button("立即备份")) rv.set(app.dispatch(token, ui::req("admin.backup")));
         ImGui::SameLine();
         if (ImGui::Button("刷新备份列表")) rv.set(app.dispatch(token, ui::req("admin.backupList")));
