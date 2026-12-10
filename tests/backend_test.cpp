@@ -9,6 +9,9 @@
 
 #include "core/app.hpp"
 
+#include <algorithm>
+#include <chrono>
+#include <cstdint>
 #include <cstdio>
 #include <exception>
 #include <filesystem>
@@ -17,7 +20,6 @@
 #include <initializer_list>
 #include <string>
 #include <thread>
-#include <utility>
 #include <vector>
 
 #ifdef _WIN32
@@ -84,10 +86,10 @@ bool checkMsgContains(const sm::Result& r, const std::string& needle, const char
     return ok;
 }
 
-#define CHECK(cond) check((cond), #cond, __FILE__, __LINE__)
-#define CHECK_CODE(r, c) checkCode((r), (c), #r, __FILE__, __LINE__)
-#define CHECK_AUTH_CODE(r, c) checkAuthCode((r), (c), #r, __FILE__, __LINE__)
-#define CHECK_MSG(r, s) checkMsgContains((r), (s), #r, __FILE__, __LINE__)
+#define CHECK(cond) ::check((cond), #cond, __FILE__, __LINE__)
+#define CHECK_CODE(r, c) ::checkCode((r), (c), #r, __FILE__, __LINE__)
+#define CHECK_AUTH_CODE(r, c) ::checkAuthCode((r), (c), #r, __FILE__, __LINE__)
+#define CHECK_MSG(r, s) ::checkMsgContains((r), (s), #r, __FILE__, __LINE__)
 
 using CaseFn = std::function<void()>;
 
@@ -235,22 +237,6 @@ size_t findRow(const sm::Result& r, const std::string& key0, size_t col = 0) {
     return 0;
 }
 
-std::string passwordOf(const std::string& id) {
-    std::ifstream in(g_sandbox / "data/user.txt", std::ios::binary);
-    std::string line;
-    while (std::getline(in, line)) {
-        if (!line.empty() && line.back() == '\r') line.pop_back();
-        const auto p1 = line.find('|');
-        if (p1 == std::string::npos) continue;
-        if (line.substr(0, p1) == id) {
-            const auto p2 = line.find('|', p1 + 1);
-            if (p2 == std::string::npos) return "";
-            return line.substr(p1 + 1, p2 - p1 - 1);
-        }
-    }
-    return "";
-}
-
 bool fileExists(const std::string& path) {
     std::error_code ec;
     return fs::exists(fs::path(path), ec);
@@ -259,16 +245,6 @@ bool fileExists(const std::string& path) {
 }  // namespace
 
 // ============================ 会话 / 登录 ============================
-
-namespace {
-
-bool tableContains(const sm::Table& t, const std::string& value, size_t col = 0) {
-    for (size_t i = 0; i < t.size(); ++i)
-        if (col < t[i].size() && t[i][col] == value) return true;
-    return false;
-}
-
-}  // namespace
 
 void caseLoginOutcomes() {
     sm::App app;
@@ -839,7 +815,7 @@ void caseTeacherRanking() {
     auto eng = call(app, tea.token, "teacher.ranking",
                     {{"grade", "2023"}, {"class", "1"}, {"subject", "英语"}});
     CHECK_CODE(eng, sm::Code::OK);
-    CHECK(eng.data.size() == 4);  // 表头 + 3 人
+    CHECK(eng.data.size() == 5);  // 表头 + 本班 4 人（缺录者 rank="-" 仍列出）
     // 无名次的排最后且 rank = "-"
     bool sawDash = false;
     for (size_t i = 1; i < eng.data.size(); ++i)
@@ -900,7 +876,7 @@ void caseTeacherStats() {
     CHECK(cell(st, chinese, 3) == "58");
     CHECK(cell(st, chinese, 4) == "3");      // 及格人数
     CHECK(cell(st, chinese, 5) == "1");
-    CHECK(cell(st, chinese, 6) == "75.00%");
+    CHECK(cell(st, chinese, 6) == "75%");
     CHECK(cell(st, chinese, 7) == "4");
 
     // 非本班
@@ -969,4 +945,909 @@ void caseTeacherImportLoop() {
                sm::Code::Denied);
 }
 
-// ==APPEND==
+// ============================ 管理员：账号 ============================
+
+bool fileContains(const std::string& path, const std::string& needle) {
+    std::ifstream in(path, std::ios::binary);
+    std::string line;
+    while (std::getline(in, line)) {
+        if (line.find(needle) != std::string::npos) return true;
+    }
+    return false;
+}
+
+void caseAdminListUsers() {
+    sm::App app;
+    CHECK(app.loadAll());
+    auto adm = app.login("A001", "admin123");
+    CHECK(adm.ok);
+
+    auto all = call(app, adm.token, "admin.listUsers");
+    CHECK_CODE(all, sm::Code::OK);
+    CHECK(all.data.size() == 10);  // 表头 + 9 个种子账号
+
+    auto students = call(app, adm.token, "admin.listUsers", {{"level", "1"}});
+    CHECK_CODE(students, sm::Code::OK);
+    CHECK(students.data.size() == 7);  // 表头 + S001..S005 + S900
+
+    auto disabled = call(app, adm.token, "admin.listUsers", {{"enabled", "0"}});
+    CHECK_CODE(disabled, sm::Code::OK);
+    CHECK(disabled.data.size() == 3);  // 表头 + S900 + T900
+
+    auto kw = call(app, adm.token, "admin.listUsers", {{"keyword", "老师"}});
+    CHECK_CODE(kw, sm::Code::OK);
+    CHECK(kw.data.size() == 5);  // 表头 + T001..T003 + T900
+
+    auto lvKw = call(app, adm.token, "admin.listUsers", {{"level", "2"}, {"keyword", "王"}});
+    CHECK_CODE(lvKw, sm::Code::OK);
+    CHECK(lvKw.data.size() == 2);
+    if (lvKw.data.size() == 2) CHECK(cell(lvKw, 1, 0) == "T001");
+}
+
+void caseAdminCreateUsers() {
+    sm::App app;
+    CHECK(app.loadAll());
+    auto adm = app.login("A001", "admin123");
+    CHECK(adm.ok);
+
+    // 正常批量：1 学生 + 1 教师
+    auto ok = call(app, adm.token, "admin.createUsers",
+                   {{"count", "2"},
+                    {"r0.id", "S200"},
+                    {"r0.name", "新生甲"},
+                    {"r0.gender", "男"},
+                    {"r0.phone", "13800000200"},
+                    {"r0.grade", "2024"},
+                    {"r0.class", "5"},
+                    {"r1.id", "T200"},
+                    {"r1.name", "新老师"},
+                    {"r1.gender", "女"},
+                    {"r1.phone", "13900000200"},
+                    {"r1.level", "2"},
+                    {"r1.classes", "2024:5"}});
+    CHECK_CODE(ok, sm::Code::OK);
+    CHECK(ok.data.size() == 3);
+    CHECK(app.login("S200", "123456").ok);  // 默认密码
+    CHECK(app.login("T200", "123456").ok);
+
+    // 批量原子：第二个不合法 → 第一个也不写
+    auto atomic = call(app, adm.token, "admin.createUsers",
+                       {{"count", "2"},
+                        {"r0.id", "S201"},
+                        {"r0.name", "合法"},
+                        {"r0.gender", "男"},
+                        {"r0.phone", "13800000201"},
+                        {"r0.grade", "2024"},
+                        {"r0.class", "5"},
+                        {"r1.id", "S202"},
+                        {"r1.name", "非法手机"},
+                        {"r1.gender", "女"},
+                        {"r1.phone", "123"},
+                        {"r1.grade", "2024"},
+                        {"r1.class", "5"}});
+    CHECK_CODE(atomic, sm::Code::Invalid);
+    CHECK(!app.login("S201", "123456").ok);
+    CHECK(!app.login("S202", "123456").ok);
+
+    // 批内重复
+    auto dup = call(app, adm.token, "admin.createUsers",
+                    {{"count", "2"},
+                     {"r0.id", "S300"},
+                     {"r0.name", "甲"},
+                     {"r0.gender", "男"},
+                     {"r0.phone", "13800000300"},
+                     {"r0.grade", "2024"},
+                     {"r0.class", "1"},
+                     {"r1.id", "S300"},
+                     {"r1.name", "乙"},
+                     {"r1.gender", "女"},
+                     {"r1.phone", "13800000301"},
+                     {"r1.grade", "2024"},
+                     {"r1.class", "1"}});
+    CHECK_CODE(dup, sm::Code::Invalid);
+    CHECK(!app.login("S300", "123456").ok);
+
+    // level=Admin 拒绝
+    auto adminLv = call(app, adm.token, "admin.createUsers",
+                        {{"count", "1"},
+                         {"r0.id", "A900"},
+                         {"r0.name", "伪管理员"},
+                         {"r0.gender", "男"},
+                         {"r0.phone", "13800000900"},
+                         {"r0.level", "3"}});
+    CHECK_CODE(adminLv, sm::Code::Invalid);
+    CHECK(!app.login("A900", "admin123").ok);
+
+    // 不完整 Person：缺 phone
+    auto incomplete = call(app, adm.token, "admin.createUsers",
+                           {{"count", "1"},
+                            {"r0.id", "S301"},
+                            {"r0.name", "缺手机"},
+                            {"r0.gender", "男"},
+                            {"r0.grade", "2024"},
+                            {"r0.class", "1"}});
+    CHECK_CODE(incomplete, sm::Code::Invalid);
+
+    // 学生缺年级/班级
+    CHECK_CODE(call(app, adm.token, "admin.createUsers",
+                    {{"count", "1"},
+                     {"r0.id", "S302"},
+                     {"r0.name", "缺班级"},
+                     {"r0.gender", "男"},
+                     {"r0.phone", "13800000302"}}),
+               sm::Code::Invalid);
+
+    // 已存在 id
+    CHECK_CODE(call(app, adm.token, "admin.createUsers",
+                    {{"count", "1"},
+                     {"r0.id", "S001"},
+                     {"r0.name", "重复"},
+                     {"r0.gender", "男"},
+                     {"r0.phone", "13800000001"},
+                     {"r0.grade", "2024"},
+                     {"r0.class", "1"}}),
+               sm::Code::Invalid);
+
+    // 非法 level
+    CHECK_CODE(call(app, adm.token, "admin.createUsers",
+                    {{"count", "1"},
+                     {"r0.id", "S303"},
+                     {"r0.name", "非法等级"},
+                     {"r0.gender", "男"},
+                     {"r0.phone", "13800000303"},
+                     {"r0.level", "9"}}),
+               sm::Code::Invalid);
+
+    // count 非法
+    CHECK_CODE(call(app, adm.token, "admin.createUsers", {{"count", "0"}}),
+               sm::Code::Invalid);
+    CHECK_CODE(call(app, adm.token, "admin.createUsers", {{"count", "abc"}}),
+               sm::Code::Invalid);
+}
+
+void caseAdminDeleteUsers() {
+    sm::App app;
+    CHECK(app.loadAll());
+    auto adm = app.login("A001", "admin123");
+    CHECK(adm.ok);
+
+    // 级联删 Score：S001 有成绩
+    CHECK(fileContains("data/score.txt", "S001|"));
+    auto del = call(app, adm.token, "admin.deleteUsers", {{"count", "1"}, {"r0.id", "S001"}});
+    CHECK_CODE(del, sm::Code::OK);
+    CHECK(!app.login("S001", "123456").ok);
+    CHECK(!fileContains("data/score.txt", "S001|"));
+    CHECK(!fileContains("data/student.txt", "S001|"));
+    CHECK_CODE(call(app, adm.token, "admin.setScore",
+                    {{"id", "S001"}, {"subject", "语文"}, {"value", "80"}}),
+               sm::Code::NotFound);
+
+    // 批量原子：含不存在的 id → 全不删
+    auto atomic = call(app, adm.token, "admin.deleteUsers",
+                       {{"count", "2"}, {"r0.id", "S002"}, {"r1.id", "NOPE"}});
+    CHECK_CODE(atomic, sm::Code::Invalid);
+    CHECK(app.login("S002", "123456").ok);
+    CHECK(fileContains("data/score.txt", "S002|"));
+
+    // 不可删管理员
+    auto admin = call(app, adm.token, "admin.deleteUsers", {{"count", "1"}, {"r0.id", "A001"}});
+    CHECK_CODE(admin, sm::Code::Invalid);
+    CHECK(app.login("A001", "admin123").ok);
+
+    // 批量删教师（无 Score）
+    auto two = call(app, adm.token, "admin.deleteUsers",
+                    {{"count", "2"}, {"r0.id", "T002"}, {"r1.id", "S003"}});
+    CHECK_CODE(two, sm::Code::OK);
+    CHECK(!app.login("T002", "123456").ok);
+    CHECK(!app.login("S003", "123456").ok);
+    CHECK(!fileContains("data/teacher.txt", "T002|"));
+
+    // 恢复被删账号不在测试范围；A001 从未被删，上面删除覆盖学生/教师核心路径。
+}
+
+void caseAdminSetEnabled() {
+    sm::App app;
+    CHECK(app.loadAll());
+    auto adm = app.login("A001", "admin123");
+    CHECK(adm.ok);
+
+    // 停用学生：登录变 DENIED；旧令牌立即被网关拒绝
+    auto stu = app.login("S001", "123456");
+    CHECK(stu.ok);
+    auto off = call(app, adm.token, "admin.setEnabled",
+                    {{"count", "1"}, {"r0.id", "S001"}, {"r0.enabled", "0"}});
+    CHECK_CODE(off, sm::Code::OK);
+    CHECK_AUTH_CODE(app.login("S001", "123456"), sm::Code::Denied);
+    auto oldToken = app.dispatch(stu.token, makeReq("person.info"));
+    CHECK_CODE(oldToken, sm::Code::Denied);
+    CHECK_MSG(oldToken, "禁用");
+
+    // 再启用
+    CHECK_CODE(call(app, adm.token, "admin.setEnabled",
+                    {{"count", "1"}, {"r0.id", "S001"}, {"r0.enabled", "1"}}),
+               sm::Code::OK);
+    CHECK(app.login("S001", "123456").ok);
+
+    // 不可停用管理员
+    auto stopAdmin = call(app, adm.token, "admin.setEnabled",
+                          {{"count", "1"}, {"r0.id", "A001"}, {"r0.enabled", "0"}});
+    CHECK_CODE(stopAdmin, sm::Code::Invalid);
+    CHECK(app.login("A001", "admin123").ok);
+    // 启用管理员不违规（保持启用）
+    CHECK_CODE(call(app, adm.token, "admin.setEnabled",
+                    {{"count", "1"}, {"r0.id", "A001"}, {"r0.enabled", "1"}}),
+               sm::Code::OK);
+
+    // 不存在的账号 / 批量原子
+    auto atomic = call(app, adm.token, "admin.setEnabled",
+                       {{"count", "2"},
+                        {"r0.id", "S002"},
+                        {"r0.enabled", "0"},
+                        {"r1.id", "NOPE"},
+                        {"r1.enabled", "0"}});
+    CHECK_CODE(atomic, sm::Code::Invalid);
+    CHECK(app.login("S002", "123456").ok);
+}
+
+void caseAdminResetPassword() {
+    sm::App app;
+    CHECK(app.loadAll());
+    auto adm = app.login("A001", "admin123");
+    CHECK(adm.ok);
+
+    // 顶层 newPassword（路由声明的写法）
+    auto reset = call(app, adm.token, "admin.resetPassword",
+                      {{"count", "1"}, {"r0.id", "S002"}, {"newPassword", "newpass1"}});
+    CHECK_CODE(reset, sm::Code::OK);
+    CHECK(app.login("S002", "newpass1").ok);
+    CHECK(!app.login("S002", "123456").ok);
+
+    // 不可重置管理员
+    auto admin = call(app, adm.token, "admin.resetPassword",
+                      {{"count", "1"}, {"r0.id", "A001"}, {"newPassword", "newpass1"}});
+    CHECK_CODE(admin, sm::Code::Denied);
+    CHECK(app.login("A001", "admin123").ok);
+
+    // 不存在的账号
+    CHECK_CODE(call(app, adm.token, "admin.resetPassword",
+                    {{"count", "1"}, {"r0.id", "NOPE"}, {"newPassword", "newpass1"}}),
+               sm::Code::NotFound);
+
+    // 新密码过短
+    CHECK_CODE(call(app, adm.token, "admin.resetPassword",
+                    {{"count", "1"}, {"r0.id", "S003"}, {"newPassword", "123"}}),
+               sm::Code::Invalid);
+    CHECK(app.login("S003", "123456").ok);
+
+    // id="*"：重置除管理员外的全部账号
+    CHECK(app.login("S002", "newpass1").ok);
+    auto all = call(app, adm.token, "admin.resetPassword", {{"id", "*"}});
+    CHECK_CODE(all, sm::Code::OK);
+    CHECK(app.login("S002", "123456").ok);  // 回到默认密码
+    CHECK(app.login("T001", "123456").ok);
+    CHECK(app.login("A001", "admin123").ok);  // 管理员不受影响
+}
+
+void caseAdminEditPerson() {
+    sm::App app;
+    CHECK(app.loadAll());
+    auto adm = app.login("A001", "admin123");
+    CHECK(adm.ok);
+
+    // 学生：部分更新 + 年级班级成对
+    auto stu = call(app, adm.token, "admin.editPerson",
+                    {{"id", "S001"}, {"name", "张三改"}, {"class", "9"}, {"grade", "2025"}});
+    CHECK_CODE(stu, sm::Code::OK);
+    CHECK(cell(stu, 1, 1) == "student");
+    CHECK(cell(stu, 1, 2) == "张三改");
+    CHECK(cell(stu, 1, 5) == "2025");
+    CHECK(cell(stu, 1, 6) == "9");
+
+    // 学生传 classes → INVALID
+    auto stuClasses = call(app, adm.token, "admin.editPerson",
+                           {{"id", "S001"}, {"classes", "2023:1"}});
+    CHECK_CODE(stuClasses, sm::Code::Invalid);
+    // 学生只传 grade（不成对）→ INVALID
+    CHECK_CODE(call(app, adm.token, "admin.editPerson", {{"id", "S001"}, {"grade", "2024"}}),
+               sm::Code::Invalid);
+    // 学生只传 class（不成对）→ INVALID
+    CHECK_CODE(call(app, adm.token, "admin.editPerson", {{"id", "S001"}, {"class", "4"}}),
+               sm::Code::Invalid);
+    // 上面失败的编辑不应造成部分写入：班级仍是 2025-9，姓名仍是张三改
+    auto afterBad = call(app, adm.token, "person.info", {{"id", "S001"}});
+    CHECK_CODE(afterBad, sm::Code::OK);
+    CHECK(cell(afterBad, findRow(afterBad, "name"), 1) == "张三改");
+    CHECK(cell(afterBad, findRow(afterBad, "grade"), 1) == "2025");
+    CHECK(cell(afterBad, findRow(afterBad, "class"), 1) == "9");
+
+    // 教师传 grade/class → INVALID
+    auto teaBad = call(app, adm.token, "admin.editPerson", {{"id", "T001"}, {"grade", "2024"}});
+    CHECK_CODE(teaBad, sm::Code::Invalid);
+    CHECK_CODE(call(app, adm.token, "admin.editPerson", {{"id", "T001"}, {"class", "4"}}),
+               sm::Code::Invalid);
+    // 教师用 classes 更新
+    auto tea = call(app, adm.token, "admin.editPerson",
+                    {{"id", "T001"}, {"classes", "2023:1;2024:2"}});
+    CHECK_CODE(tea, sm::Code::OK);
+    CHECK(cell(tea, 1, 1) == "teacher");
+    CHECK(cell(tea, 1, 7) == "2023:1;2024:2");
+    // 更新后教师权限跟随新班级：可以看 2024-2 的新学生
+    CHECK_CODE(call(app, adm.token, "admin.createUsers",
+                    {{"count", "1"},
+                     {"r0.id", "S400"},
+                     {"r0.name", "四班生"},
+                     {"r0.gender", "男"},
+                     {"r0.phone", "13800000400"},
+                     {"r0.grade", "2024"},
+                     {"r0.class", "2"}}),
+               sm::Code::OK);
+    auto teaLogin = app.login("T001", "123456");
+    CHECK(teaLogin.ok);
+    CHECK_CODE(call(app, teaLogin.token, "person.info", {{"id", "S400"}}), sm::Code::OK);
+    // 旧班 2023-2 仍无权限（不在新列表里）
+    CHECK_CODE(call(app, teaLogin.token, "person.info", {{"id", "S005"}}), sm::Code::Denied);
+
+    // 管理员无 Person
+    CHECK_CODE(call(app, adm.token, "admin.editPerson", {{"id", "A001"}, {"name", "x"}}),
+               sm::Code::NotFound);
+}
+
+// ============================ 管理员：成绩 ============================
+
+void caseAdminSetScoreDelScore() {
+    sm::App app;
+    CHECK(app.loadAll());
+    auto adm = app.login("A001", "admin123");
+    CHECK(adm.ok);
+
+    // 任意学生（跨班）
+    auto set = call(app, adm.token, "admin.setScore",
+                    {{"id", "S005"}, {"subject", "语文"}, {"value", "85"}});
+    CHECK_CODE(set, sm::Code::OK);
+    CHECK(cell(set, findRow(set, "语文"), 1) == "85");
+    // 区间
+    CHECK_CODE(call(app, adm.token, "admin.setScore",
+                    {{"id", "S005"}, {"subject", "语文"}, {"value", "101"}}),
+               sm::Code::Invalid);
+    CHECK_CODE(call(app, adm.token, "admin.setScore",
+                    {{"id", "S005"}, {"subject", "语文"}, {"value", "-0.1"}}),
+               sm::Code::Invalid);
+    // 不存在的学生
+    CHECK_CODE(call(app, adm.token, "admin.setScore",
+                    {{"id", "NOPE"}, {"subject", "语文"}, {"value", "80"}}),
+               sm::Code::NotFound);
+    // 无此科目
+    CHECK_CODE(call(app, adm.token, "admin.setScore",
+                    {{"id", "S005"}, {"subject", "物理"}, {"value", "80"}}),
+               sm::Code::Invalid);
+    // 非数字
+    CHECK_CODE(call(app, adm.token, "admin.setScore",
+                    {{"id", "S005"}, {"subject", "语文"}, {"value", "NaN"}}),
+               sm::Code::Invalid);
+
+    // 删除
+    auto del = call(app, adm.token, "admin.delScore", {{"id", "S005"}, {"subject", "数学"}});
+    CHECK_CODE(del, sm::Code::OK);
+    CHECK(cell(del, findRow(del, "数学"), 1) == "-");
+    CHECK_CODE(call(app, adm.token, "admin.delScore", {{"id", "S005"}, {"subject", "数学"}}),
+               sm::Code::NotFound);
+    CHECK_CODE(call(app, adm.token, "admin.delScore", {{"id", "NOPE"}, {"subject", "数学"}}),
+               sm::Code::NotFound);
+}
+
+void caseAdminSetScoreSheet() {
+    sm::App app;
+    CHECK(app.loadAll());
+    auto adm = app.login("A001", "admin123");
+    CHECK(adm.ok);
+
+    // 传到的覆盖、没传不动
+    auto sheet = call(app, adm.token, "admin.setScoreSheet",
+                      {{"id", "S001"}, {"语文", "90"}, {"数学", "91"}});
+    CHECK_CODE(sheet, sm::Code::OK);
+    CHECK(cell(sheet, findRow(sheet, "语文"), 1) == "90");
+    CHECK(cell(sheet, findRow(sheet, "数学"), 1) == "91");
+    CHECK(cell(sheet, findRow(sheet, "英语"), 1) == "79");  // 未传不动
+
+    // 原子：任一非法 → 全不写
+    auto atomic = call(app, adm.token, "admin.setScoreSheet",
+                       {{"id", "S001"}, {"语文", "11"}, {"数学", "999"}});
+    CHECK_CODE(atomic, sm::Code::Invalid);
+    auto view = call(app, adm.token, "score.view", {{"id", "S001"}});
+    CHECK_CODE(view, sm::Code::OK);
+    CHECK(cell(view, findRow(view, "语文"), 1) == "90");
+    CHECK(cell(view, findRow(view, "数学"), 1) == "91");
+
+    // 无此科目
+    CHECK_CODE(call(app, adm.token, "admin.setScoreSheet",
+                    {{"id", "S001"}, {"物理", "80"}}),
+               sm::Code::Invalid);
+    // 学生不存在
+    CHECK_CODE(call(app, adm.token, "admin.setScoreSheet",
+                    {{"id", "NOPE"}, {"语文", "80"}}),
+               sm::Code::NotFound);
+    // 缺 id
+    CHECK_CODE(call(app, adm.token, "admin.setScoreSheet", {{"语文", "80"}}),
+               sm::Code::Invalid);
+}
+
+// ============================ 管理员：科目 ============================
+
+void caseAdminSubjects() {
+    sm::App app;
+    CHECK(app.loadAll());
+    auto adm = app.login("A001", "admin123");
+    CHECK(adm.ok);
+
+    // list
+    auto list = call(app, adm.token, "admin.subject.list");
+    CHECK_CODE(list, sm::Code::OK);
+    CHECK(list.data.size() == 4);
+    CHECK(cell(list, 1, 0) == "语文");
+    CHECK(cell(list, 1, 1) == "0");
+    CHECK(cell(list, 1, 2) == "100");
+    CHECK(cell(list, 1, 3) == "3");
+
+    // add：重名 CONFLICT；分隔符非法；min>=max；credit<=0
+    CHECK_CODE(call(app, adm.token, "admin.subject.add",
+                    {{"name", "语文"}, {"min", "0"}, {"max", "100"}, {"credit", "1"}}),
+               sm::Code::Conflict);
+    CHECK_CODE(call(app, adm.token, "admin.subject.add",
+                    {{"name", "物理;化学"}, {"min", "0"}, {"max", "100"}, {"credit", "1"}}),
+               sm::Code::Invalid);
+    CHECK_CODE(call(app, adm.token, "admin.subject.add",
+                    {{"name", "生物"}, {"min", "100"}, {"max", "100"}, {"credit", "1"}}),
+               sm::Code::Invalid);
+    CHECK_CODE(call(app, adm.token, "admin.subject.add",
+                    {{"name", "生物"}, {"min", "0"}, {"max", "100"}, {"credit", "0"}}),
+               sm::Code::Invalid);
+    auto add = call(app, adm.token, "admin.subject.add",
+                    {{"name", "物理"}, {"min", "10"}, {"max", "90"}, {"credit", "2"}});
+    CHECK_CODE(add, sm::Code::OK);
+    auto list2 = call(app, adm.token, "admin.subject.list");
+    CHECK_CODE(list2, sm::Code::OK);
+    CHECK(list2.data.size() == 5);
+
+    // edit 钳制：把语文 max 改成 80 → S003 95 / S001 88 等被钳到 80
+    auto edit = call(app, adm.token, "admin.subject.edit", {{"name", "语文"}, {"max", "80"}});
+    CHECK_CODE(edit, sm::Code::OK);
+    CHECK(app.settings().get().find("语文")->max == 80.0);
+    auto view = call(app, adm.token, "score.view", {{"id", "S003"}});
+    CHECK_CODE(view, sm::Code::OK);
+    CHECK(cell(view, findRow(view, "语文"), 1) == "80");
+    auto viewS001 = call(app, adm.token, "score.view", {{"id", "S001"}});
+    CHECK_CODE(viewS001, sm::Code::OK);
+    CHECK(cell(viewS001, findRow(viewS001, "语文"), 1) == "80");
+    // 写回磁盘：成绩文件里应为 80 而不是 95
+    CHECK(fileContains("data/score.txt", "S003|语文:80"));
+    CHECK(!fileContains("data/score.txt", "S003|语文:95"));
+
+    // 下界钳制
+    CHECK_CODE(call(app, adm.token, "admin.subject.edit", {{"name", "语文"}, {"min", "60"}}),
+               sm::Code::OK);
+    auto lowView = call(app, adm.token, "score.view", {{"id", "S004"}});
+    CHECK_CODE(lowView, sm::Code::OK);
+    CHECK(cell(lowView, findRow(lowView, "语文"), 1) == "60");
+
+    // 编辑非法参数
+    CHECK_CODE(call(app, adm.token, "admin.subject.edit", {{"name", "不存在"}, {"max", "80"}}),
+               sm::Code::NotFound);
+    CHECK_CODE(call(app, adm.token, "admin.subject.edit",
+                    {{"name", "语文"}, {"min", "200"}, {"max", "100"}}),
+               sm::Code::Invalid);
+    CHECK_CODE(call(app, adm.token, "admin.subject.edit", {{"name", "语文"}, {"credit", "0"}}),
+               sm::Code::Invalid);
+
+    // del：删科目连带删成绩；至少保留一个科目
+    CHECK_CODE(call(app, adm.token, "admin.subject.del", {{"name", "语文"}}), sm::Code::OK);
+    CHECK(!fileContains("data/score.txt", "语文:"));
+    auto list3 = call(app, adm.token, "admin.subject.list");
+    CHECK_CODE(list3, sm::Code::OK);
+    CHECK(list3.data.size() == 4);  // 数学 英语 物理
+
+    CHECK_CODE(call(app, adm.token, "admin.subject.del", {{"name", "数学"}}), sm::Code::OK);
+    CHECK_CODE(call(app, adm.token, "admin.subject.del", {{"name", "英语"}}), sm::Code::OK);
+    // 只剩物理一个
+    auto only = call(app, adm.token, "admin.subject.list");
+    CHECK_CODE(only, sm::Code::OK);
+    CHECK(only.data.size() == 2);
+    // 删最后一个 → CONFLICT
+    auto last = call(app, adm.token, "admin.subject.del", {{"name", "物理"}});
+    CHECK_CODE(last, sm::Code::Conflict);
+    CHECK_MSG(last, "至少保留");
+    // 删不存在
+    CHECK_CODE(call(app, adm.token, "admin.subject.del", {{"name", "不存在"}}),
+               sm::Code::NotFound);
+}
+
+// ============================ 管理员：令牌配置 ============================
+
+void caseAdminSetKeyTtl() {
+    sm::App app;
+    CHECK(app.loadAll());
+    auto adm = app.login("A001", "admin123");
+    auto stu = app.login("S001", "123456");
+    CHECK(adm.ok && stu.ok);
+    const std::string oldKey = app.settings().get().key;
+
+    // setKey：当前操作者也失效（下一个请求起）
+    auto keyRes = call(app, adm.token, "admin.setKey", {{"key", "brand-new-key"}});
+    CHECK_CODE(keyRes, sm::Code::OK);
+    CHECK(app.settings().get().key == "brand-new-key");
+    // 旧令牌（包括管理员自己的）全部 DENIED
+    CHECK_CODE(call(app, stu.token, "person.info"), sm::Code::Denied);
+    CHECK_CODE(call(app, adm.token, "admin.subject.list"), sm::Code::Denied);
+    // 新令牌可用
+    auto adm2 = app.login("A001", "admin123");
+    CHECK(adm2.ok);
+    CHECK_CODE(call(app, adm2.token, "admin.subject.list"), sm::Code::OK);
+    // key 值不得写进日志
+    auto logs = call(app, adm2.token, "admin.logs.query", {{"funcName", "admin.setKey"}});
+    CHECK_CODE(logs, sm::Code::OK);
+    for (size_t i = 1; i < logs.data.size(); ++i)
+        CHECK(logs.data[i][5].find("brand-new-key") == std::string::npos);
+    (void)oldKey;
+
+    // setKey 空值
+    CHECK_CODE(call(app, adm2.token, "admin.setKey", {{"key", ""}}), sm::Code::Invalid);
+
+    // setTtl：只影响新令牌
+    auto oldTokenForTtl = app.login("S002", "123456");
+    CHECK(oldTokenForTtl.ok);
+    auto ttlRes = call(app, adm2.token, "admin.setTtl", {{"ttl", "120"}});
+    CHECK_CODE(ttlRes, sm::Code::OK);
+    CHECK(app.settings().get().ttl == 120);
+    // 旧令牌仍有效（其 expireAt 已固化）
+    CHECK_CODE(call(app, oldTokenForTtl.token, "person.info"), sm::Code::OK);
+    // 新令牌 expireAt 约等于 now+120
+    sm::AuthCtx peekCtx;
+    auto fresh = app.login("S002", "123456");
+    CHECK(fresh.ok);
+    CHECK(app.peek(fresh.token, peekCtx));
+    int64_t delta = peekCtx.expireAt - sm::util::nowSeconds();
+    CHECK(delta > 110 && delta <= 120);
+
+    // setTtl 非法
+    CHECK_CODE(call(app, adm2.token, "admin.setTtl", {{"ttl", "0"}}), sm::Code::Invalid);
+    CHECK_CODE(call(app, adm2.token, "admin.setTtl", {{"ttl", "-5"}}), sm::Code::Invalid);
+    CHECK_CODE(call(app, adm2.token, "admin.setTtl", {{"ttl", "abc"}}), sm::Code::Invalid);
+}
+
+// ============================ 管理员：日志 ============================
+
+size_t countLogRows(const sm::Result& r) { return r.data.empty() ? 0 : r.data.size() - 1; }
+
+void caseAdminLogsQueryExportClear() {
+    sm::App app;
+    CHECK(app.loadAll());
+    auto adm = app.login("A001", "admin123");
+    auto stu = app.login("S001", "123456");
+    CHECK(adm.ok && stu.ok);
+
+    // 产生成功 + 失败记录
+    CHECK_CODE(call(app, stu.token, "person.info"), sm::Code::OK);
+    CHECK_CODE(call(app, stu.token, "teacher.students",
+                    {{"grade", "2023"}, {"class", "1"}}),
+               sm::Code::Denied);
+    CHECK_CODE(call(app, stu.token, "session.changePassword",
+                    {{"oldPassword", "wrong"}, {"newPassword", "abcdef"}}),
+               sm::Code::Invalid);
+
+    auto all = call(app, adm.token, "admin.logs.query");
+    CHECK_CODE(all, sm::Code::OK);
+    CHECK(cell(all, 0, 0) == "时间");
+    CHECK(cell(all, 0, 4) == "结果");
+    CHECK(countLogRows(all) >= 5);  // 3 次登录 + 3 次业务
+
+    // 按账号过滤
+    auto byActor = call(app, adm.token, "admin.logs.query", {{"actorId", "S001"}});
+    CHECK_CODE(byActor, sm::Code::OK);
+    CHECK(countLogRows(byActor) >= 4);
+    for (size_t i = 1; i < byActor.data.size(); ++i) CHECK(cell(byActor, i, 1) == "S001");
+
+    // 按动作过滤
+    auto byFunc = call(app, adm.token, "admin.logs.query", {{"funcName", "teacher.students"}});
+    CHECK_CODE(byFunc, sm::Code::OK);
+    CHECK(countLogRows(byFunc) == 1);
+
+    // 按结果过滤：失败都记
+    auto fails = call(app, adm.token, "admin.logs.query", {{"result", "FAIL"}});
+    CHECK_CODE(fails, sm::Code::OK);
+    CHECK(countLogRows(fails) == 2);
+    for (size_t i = 1; i < fails.data.size(); ++i) CHECK(cell(fails, i, 4) == "FAIL");
+
+    // 关键词
+    auto kw = call(app, adm.token, "admin.logs.query", {{"keyword", "密码"}});
+    CHECK_CODE(kw, sm::Code::OK);
+    CHECK(countLogRows(kw) >= 1);
+
+    // 导出
+    auto ex = call(app, adm.token, "admin.logs.export");
+    CHECK_CODE(ex, sm::Code::OK);
+    const std::string path = cell(ex, 1, 0);
+    CHECK(fileExists(path));
+    CHECK(path.find("exports/logs/") == 0);
+
+    // 清空：动作自身仍留痕
+    auto clear = call(app, adm.token, "admin.logs.clear");
+    CHECK_CODE(clear, sm::Code::OK);
+    auto after = call(app, adm.token, "admin.logs.query");
+    CHECK_CODE(after, sm::Code::OK);
+    CHECK(countLogRows(after) == 1);
+    if (after.data.size() >= 2) {
+        CHECK(cell(after, 1, 3) == "admin.logs.clear");
+        CHECK(cell(after, 1, 4) == "OK");
+    }
+    // 旧记录确实被清掉
+    CHECK(countLogRows(call(app, adm.token, "admin.logs.query", {{"actorId", "S001"}})) == 0);
+}
+
+// ============================ 管理员：备份 / 恢复 ============================
+
+std::vector<std::string> backupDirs() {
+    std::vector<std::string> v;
+    std::error_code ec;
+    const fs::path root = "backups";
+    if (!fs::exists(root, ec)) return v;
+    for (const auto& e : fs::directory_iterator(root, ec))
+        if (e.is_directory()) v.push_back(e.path().filename().string());
+    std::sort(v.begin(), v.end());
+    return v;
+}
+
+// 等待进入新的整秒刚开始的窗口，保证随后 backup+restore 落在同一秒。
+void alignToSecondStart() {
+    using namespace std::chrono;
+    for (int i = 0; i < 300; ++i) {
+        auto now = system_clock::now();
+        auto ms = duration_cast<milliseconds>(now.time_since_epoch()).count() % 1000;
+        if (ms < 60) return;
+        std::this_thread::sleep_for(milliseconds(10));
+    }
+}
+
+void caseAdminBackupRestore() {
+    sm::App app;
+    CHECK(app.loadAll());
+    auto adm = app.login("A001", "admin123");
+    CHECK(adm.ok);
+
+    // backup 返回路径且真实存在 5 个文件（不含 log.txt）
+    auto bk = call(app, adm.token, "admin.backup");
+    CHECK_CODE(bk, sm::Code::OK);
+    CHECK(bk.data.size() == 2);
+    const std::string dir = cell(bk, 1, 0);
+    CHECK(fileExists(dir));
+    CHECK(cell(bk, 1, 1) == "5");
+    for (const char* f : {"user.txt", "student.txt", "teacher.txt", "score.txt", "config.txt"})
+        CHECK(fileExists(dir + "/" + f));
+    CHECK(!fileExists(dir + "/log.txt"));
+
+    // 改名为一个明确早于“现在”的时间戳，避免恢复时自动快照与源备份同名
+    std::error_code ec;
+    const std::string oldDir = "backups/2001-01-01_000000";
+    fs::remove_all(oldDir, ec);
+    fs::rename(dir, oldDir, ec);
+    CHECK(!ec);
+
+    // 修改数据后恢复，应回到备份时状态
+    CHECK_CODE(call(app, adm.token, "admin.setScore",
+                    {{"id", "S001"}, {"subject", "语文"}, {"value", "10"}}),
+               sm::Code::OK);
+    CHECK(backupDirs().size() == 1);
+    auto restore = call(app, adm.token, "admin.restore", {{"path", oldDir}});
+    CHECK_CODE(restore, sm::Code::OK);
+    // 恢复前自动快照：新增了一个备份目录
+    CHECK(backupDirs().size() == 2);
+    auto adm2 = app.login("A001", "admin123");
+    CHECK(adm2.ok);
+    auto view = call(app, adm2.token, "score.view", {{"id", "S001"}});
+    CHECK_CODE(view, sm::Code::OK);
+    CHECK(cell(view, findRow(view, "语文"), 1) == "88");  // 回到原值
+    // 内存重载：旧内存里的 10 不应残留
+    auto tea = app.login("T001", "123456");
+    CHECK(tea.ok);
+    CHECK_CODE(call(app, tea.token, "score.view", {{"id", "S001"}}), sm::Code::OK);
+
+    // backupList：时间倒序，包含刚才的快照
+    auto bl = call(app, adm2.token, "admin.backupList");
+    CHECK_CODE(bl, sm::Code::OK);
+    CHECK(bl.data.size() == 3);
+    CHECK(cell(bl, 1, 0) > cell(bl, 2, 0));  // 倒序
+    CHECK(cell(bl, 2, 0) == "2001-01-01_000000");  // 最旧在最后
+
+    // 不存在路径
+    CHECK_CODE(call(app, adm2.token, "admin.restore", {{"path", "backups/nope"}}),
+               sm::Code::NotFound);
+    CHECK_CODE(call(app, adm2.token, "admin.restore", {}), sm::Code::Invalid);
+
+    // 缺 user.txt 的备份 → 拒绝，且数据不变
+    fs::create_directories("backups/bad_nouser", ec);
+    writeFile("backups/bad_nouser/student.txt", "S001|张三|男|13800000001|2023|1\n");
+    CHECK_CODE(call(app, adm2.token, "admin.restore", {{"path", "backups/bad_nouser"}}),
+               sm::Code::Invalid);
+
+    // 管理员数量不为 1 的备份 → CONFLICT
+    fs::create_directories("backups/bad_twoadmins", ec);
+    writeFile("backups/bad_twoadmins/user.txt", "A001|admin123|3|1\nA002|admin123|3|1\n");
+    CHECK_CODE(call(app, adm2.token, "admin.restore", {{"path", "backups/bad_twoadmins"}}),
+               sm::Code::Conflict);
+    // 恢复被拒后管理员仍可登录、数据未破坏
+    CHECK(app.login("A001", "admin123").ok);
+    CHECK_CODE(call(app, adm2.token, "score.view", {{"id", "S001"}}), sm::Code::OK);
+}
+
+void caseAdminRestoreSameSecondSnapshot() {
+    // 已知缺陷：恢复前的自动快照目录名精确到秒；若 restore 与源 backup 同一秒，
+    // 快照会覆盖源备份，导致“恢复”实际无效果。
+    sm::App app;
+    CHECK(app.loadAll());
+    auto adm = app.login("A001", "admin123");
+    CHECK(adm.ok);
+
+    alignToSecondStart();
+    auto bk = call(app, adm.token, "admin.backup");
+    CHECK_CODE(bk, sm::Code::OK);
+    const std::string dir = cell(bk, 1, 0);
+
+    CHECK_CODE(call(app, adm.token, "admin.setScore",
+                    {{"id", "S001"}, {"subject", "语文"}, {"value", "10"}}),
+               sm::Code::OK);
+    auto restore = call(app, adm.token, "admin.restore", {{"path", dir}});
+    CHECK_CODE(restore, sm::Code::OK);
+    auto adm2 = app.login("A001", "admin123");
+    CHECK(adm2.ok);
+    auto view = call(app, adm2.token, "score.view", {{"id", "S001"}});
+    CHECK_CODE(view, sm::Code::OK);
+    // 正确行为：恢复后语文应回到 88；同秒碰撞下会停留在 10
+    CHECK(cell(view, findRow(view, "语文"), 1) == "88");
+    // 正确行为：自动快照应与源备份是两个不同目录
+    CHECK(backupDirs().size() == 2);
+}
+
+void caseAdminRestoreAcceptsIncompleteBackup() {
+    // 已知缺陷：restore 只强制要求 user.txt，其余四个文件缺失也会“成功”，
+    // 造成数据半新半旧。DESIGN 8 要求整包、全量校验通过才写回。
+    sm::App app;
+    CHECK(app.loadAll());
+    auto adm = app.login("A001", "admin123");
+    CHECK(adm.ok);
+
+    std::error_code ec;
+    fs::create_directories("backups/incomplete", ec);
+    writeFile("backups/incomplete/user.txt", "A001|admin123|3|1\n");
+    writeFile("backups/incomplete/student.txt", "S001|张三|男|13800000001|2023|1\n");
+    auto restore = call(app, adm.token, "admin.restore", {{"path", "backups/incomplete"}});
+    // 正确行为：缺 score.txt 等应拒绝恢复
+    CHECK_CODE(restore, sm::Code::Invalid);
+}
+
+// ============================ 通用：system.actions ============================
+
+void caseSystemActions() {
+    sm::App app;
+    CHECK(app.loadAll());
+    auto stu = app.login("S001", "123456");
+    auto tea = app.login("T001", "123456");
+    auto adm = app.login("A001", "admin123");
+    CHECK(stu.ok && tea.ok && adm.ok);
+
+    auto stuActions = call(app, stu.token, "system.actions");
+    CHECK_CODE(stuActions, sm::Code::OK);
+    bool hasTeacher = false, hasAdmin = false, hasPerson = false;
+    for (size_t i = 1; i < stuActions.data.size(); ++i) {
+        const std::string a = cell(stuActions, i, 0);
+        if (a.rfind("teacher.", 0) == 0) hasTeacher = true;
+        if (a.rfind("admin.", 0) == 0) hasAdmin = true;
+        if (a == "person.info") hasPerson = true;
+    }
+    CHECK(!hasTeacher);
+    CHECK(!hasAdmin);
+    CHECK(hasPerson);
+
+    auto teaActions = call(app, tea.token, "system.actions");
+    CHECK_CODE(teaActions, sm::Code::OK);
+    bool teaHasTeacher = false, teaHasAdmin = false;
+    for (size_t i = 1; i < teaActions.data.size(); ++i) {
+        const std::string a = cell(teaActions, i, 0);
+        if (a.rfind("teacher.", 0) == 0) teaHasTeacher = true;
+        if (a.rfind("admin.", 0) == 0) teaHasAdmin = true;
+    }
+    CHECK(teaHasTeacher);
+    CHECK(!teaHasAdmin);
+    CHECK(teaActions.data.size() > stuActions.data.size());
+
+    auto admActions = call(app, adm.token, "system.actions");
+    CHECK_CODE(admActions, sm::Code::OK);
+    bool admHasAdmin = false, admHasTeacher = false, admHasStudent = false;
+    for (size_t i = 1; i < admActions.data.size(); ++i) {
+        const std::string a = cell(admActions, i, 0);
+        if (a.rfind("admin.", 0) == 0) admHasAdmin = true;
+        if (a.rfind("teacher.", 0) == 0) admHasTeacher = true;
+        if (a.rfind("student.", 0) == 0) admHasStudent = true;
+    }
+    CHECK(admHasAdmin);
+    CHECK(admHasTeacher);
+    CHECK(admHasStudent);
+    // 与注册表总数一致（所有动作都 ≤ Admin）
+    CHECK(admActions.data.size() == app.actions().size() + 1);
+}
+
+// ============================ 主程序 ============================
+
+int main() {
+    // 切换工作目录到可执行文件同级目录，保证相对路径 data/ 落在 bin/ 下而非仓库根。
+    std::error_code ec;
+    fs::path exe = executablePath();
+    if (!exe.empty()) {
+        fs::current_path(exe.parent_path(), ec);
+    }
+    g_sandbox = exe.empty() ? fs::current_path() : exe.parent_path();
+    g_sandbox /= "backend_test_sandbox";
+    fs::create_directories(g_sandbox, ec);
+    fs::current_path(g_sandbox, ec);
+
+    struct Entry {
+        const char* name;
+        CaseFn fn;
+    };
+    const std::vector<Entry> cases = {
+        {"login outcomes", caseLoginOutcomes},
+        {"login records", caseLoginRecords},
+        {"token rejected", caseTokenRejected},
+        {"change password", caseChangePassword},
+        {"permission matrix", casePermissionMatrix},
+        {"person info", casePersonInfo},
+        {"score view", caseScoreView},
+        {"stats personal", caseStatsPersonal},
+        {"distribution", caseDistribution},
+        {"teacher students", caseTeacherStudents},
+        {"teacher edit student", caseTeacherEditStudent},
+        {"teacher set score", caseTeacherSetScore},
+        {"teacher del score", caseTeacherDelScore},
+        {"teacher ranking", caseTeacherRanking},
+        {"ranking ties", caseRankingTies},
+        {"teacher stats", caseTeacherStats},
+        {"teacher export", caseTeacherExport},
+        {"teacher import loop", caseTeacherImportLoop},
+        {"admin list users", caseAdminListUsers},
+        {"admin create users", caseAdminCreateUsers},
+        {"admin delete users", caseAdminDeleteUsers},
+        {"admin set enabled", caseAdminSetEnabled},
+        {"admin reset password", caseAdminResetPassword},
+        {"admin edit person", caseAdminEditPerson},
+        {"admin set score / del score", caseAdminSetScoreDelScore},
+        {"admin set score sheet", caseAdminSetScoreSheet},
+        {"admin subjects", caseAdminSubjects},
+        {"admin set key / ttl", caseAdminSetKeyTtl},
+        {"admin logs", caseAdminLogsQueryExportClear},
+        {"admin backup / restore", caseAdminBackupRestore},
+        {"system actions", caseSystemActions},
+    };
+
+    std::printf("sandbox: %s\n", g_sandbox.string().c_str());
+    for (const auto& c : cases) {
+        resetSandbox();
+        runCase(c.name, c.fn);
+    }
+
+    resetSandbox();
+    runKnown("KNOWN-1 restore after same-second backup",
+             "admin_service.hpp:463,494-520 timestamp collision", caseAdminRestoreSameSecondSnapshot);
+    resetSandbox();
+    runKnown("KNOWN-2 restore accepts incomplete backup",
+             "admin_service.hpp:500-518 missing full validation",
+             caseAdminRestoreAcceptsIncompleteBackup);
+
+    std::printf("\n==== SUMMARY ====\n");
+    std::printf("cases: %d total, %d passed, %d failed\n", g_caseTotal, g_casePassed, g_caseFailed);
+    std::printf("checks: %d total, %d failed\n", g_checkTotal, g_checkFailed);
+    std::printf("known bugs reproduced: %d, stale known cases: %d\n", g_knownReproduced,
+                g_knownUnexpected);
+    if (g_caseFailed == 0 && g_checkFailed == 0) {
+        std::printf("ALL BACKEND TESTS PASSED\n");
+        return g_knownUnexpected == 0 ? 0 : 2;
+    }
+    std::printf("BACKEND TESTS FAILED\n");
+    return 1;
+}

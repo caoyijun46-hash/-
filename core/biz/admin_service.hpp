@@ -460,8 +460,13 @@ public:
     // ---------- 备份 ----------
     Outcome backup(const AuthCtx&, const Request&) {
         paths::ensureDirs();
-        std::string dir = paths::kBackups + "/" + util::nowStamp();
+        std::string base = paths::kBackups + "/" + util::nowStamp();
+        std::string dir = base;
         std::error_code ec;
+        // 同一秒内多次备份：目录存在则加序号，避免覆盖前一份快照
+        if (fs::exists(dir, ec)) {
+            for (int i = 2; fs::exists(dir, ec); ++i) dir = base + "_" + std::to_string(i);
+        }
         fs::create_directories(dir, ec);
         int n = 0;
         for (const auto& f : {paths::userFile(), paths::studentFile(), paths::teacherFile(),
@@ -497,24 +502,26 @@ public:
         std::error_code ec;
         if (!fs::exists(path, ec)) return failOut(Code::NotFound, "备份不存在", "path=" + path);
 
-        // 先校验：解析五个文件
-        auto chk = [&](const std::string& name) -> bool { return fs::exists(path + "/" + name, ec); };
-        if (!chk("user.txt")) return failOut(Code::Invalid, "备份缺少 user.txt", "");
-        // 先快照当前
-        Outcome snap = backup(AuthCtx{}, Request{});
-        (void)snap;
-
+        // 校验：五个文件必须全部存在（缺任一即拒绝，避免恢复出不完整数据）
+        for (const char* name : {"user.txt", "student.txt", "teacher.txt", "score.txt", "config.txt"}) {
+            std::error_code e2;
+            if (!fs::exists(path + "/" + name, e2))
+                return failOut(Code::Invalid, std::string("备份缺少文件: ") + name, "path=" + path);
+        }
+        // 解析并校验（管理员恰好一条）
         UserRepo ucheck;
         ucheck.load(path + "/user.txt");
         int adminCount = 0;
         for (const auto& u : ucheck.all()) if (u.level == Level::Admin) ++adminCount;
         if (adminCount != 1) return failOut(Code::Conflict, "备份数据管理员数量异常，拒绝恢复", "");
+        // 先快照当前
+        Outcome snap = backup(AuthCtx{}, Request{});
+        (void)snap;
 
         // 写回
         for (const auto& f : {"user.txt", "student.txt", "teacher.txt", "score.txt", "config.txt"}) {
             std::error_code e2;
-            if (fs::exists(path + "/" + f, e2))
-                fs::copy_file(path + "/" + f, paths::kData + "/" + f, fs::copy_options::overwrite_existing, ec);
+            fs::copy_file(path + "/" + f, paths::kData + "/" + f, fs::copy_options::overwrite_existing, ec);
         }
         if (c_.reloadFromDisk) c_.reloadFromDisk();
         return okOut("已恢复，请重新登录", {}, "path=" + path);
