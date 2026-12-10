@@ -185,13 +185,15 @@ static void loginScreen(UiState& st) {
     static std::string err;
 
     ImGui::SetNextWindowPos(ImVec2(g_width * 0.5f, g_height * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSize(ImVec2(380, 0), ImGuiCond_Always);
+    ImGui::SetNextWindowSize(ImVec2(400, 0), ImGuiCond_Always);
     ImGui::Begin("学生成绩管理系统 · 登录", nullptr,
                  ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse);
     ImGui::TextDisabled("请输入账号与密码");
     ImGui::Spacing();
-    ImGui::InputText("账号", id, sizeof(id));
-    ImGui::InputText("密码", pwd, sizeof(pwd), ImGuiInputTextFlags_Password);
+    ImGui::SetNextItemWidth(-1);
+    ImGui::InputTextWithHint("##id", "账号", id, sizeof(id));
+    ImGui::SetNextItemWidth(-1);
+    ImGui::InputTextWithHint("##pwd", "密码", pwd, sizeof(pwd), ImGuiInputTextFlags_Password);
     ImGui::Spacing();
     if (ImGui::Button("登录", ImVec2(-1, 0)) || ImGui::IsKeyPressed(ImGuiKey_Enter)) {
         sm::AuthResult r = st.app.login(id, pwd);
