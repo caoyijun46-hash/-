@@ -36,8 +36,9 @@ inline void renderTable(const sm::Table& t, const char* id) {
         ImGui::TextDisabled("（无数据）");
         return;
     }
-    float height = ImGui::GetContentRegionAvail().y;
-    if (height < 160.0f) height = 160.0f;
+    float avail = ImGui::GetContentRegionAvail().y;
+    float height = avail < 320.0f ? avail : 320.0f;
+    if (height < 140.0f) height = 140.0f;
     if (ImGui::BeginTable(id, static_cast<int>(t[0].size()),
                           ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg |
                               ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollY |
