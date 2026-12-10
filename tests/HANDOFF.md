@@ -4,7 +4,7 @@
 
 ## 项目状态（一句话）
 
-C++/Dear ImGui 学生成绩管理系统已全部开发完：后端(core/)、GUI(gui/)、服务器 DeepSeek 代理、文档都在。**唯一没做完的事：用 deskcrew 真机把剩余前端功能逐步测完并截图归档。**
+C++/Dear ImGui 学生成绩管理系统已全部开发完：后端(core/)、GUI(gui/)、服务器 DeepSeek 代理、文档都在。真机前端测试已全部完成（见 `tests/e2e_report.md` 与 `tests/e2e_shots/`），期间修复 4 个真 bug 与若干易用性问题。
 
 ## 真机测试：已验证可用的配方（务必照做，这是两次失败后确定的）
 
