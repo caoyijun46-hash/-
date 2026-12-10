@@ -86,8 +86,8 @@ public:
             addRow(t, {"role", "teacher"});
             std::vector<std::string> cs;
             for (const auto& cl : te->classes)
-                cs.push_back(std::to_string(cl.grade) + "级" + cl.className + "班");
-            addRow(t, {"classes", util::join(cs, ", ")});
+                cs.push_back(std::to_string(cl.grade) + ":" + cl.className);
+            addRow(t, {"classes", util::join(cs, ";")});
         } else {
             return failOut(Code::NotFound, "该账号无个人信息", "target=" + target);
         }
