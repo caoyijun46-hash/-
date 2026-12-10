@@ -5,7 +5,7 @@
 //   * 全部文件 IO 发生在独立沙箱目录 .tmp/backend_test_sandbox/ 下；每个用例开跑前
 //     重建 data/、backups/、exports/ 与种子数据，绝不污染仓库 data/。
 //   * 断言输出 文件:行号；每个用例打印 PASS/FAIL；末尾汇总，失败返回非零退出码。
-//   * 暴露 core bug 的用例以 KNOWN 标记，断言保持严格（不放宽）。
+//   * 每个断言严格对应 DESIGN.md 的行为；不为了让测试通过而放宽。
 
 #include "core/app.hpp"
 
@@ -37,8 +37,6 @@ int g_checkFailed = 0;
 int g_caseTotal = 0;
 int g_casePassed = 0;
 int g_caseFailed = 0;
-int g_knownReproduced = 0;
-int g_knownUnexpected = 0;
 
 void failAt(const char* file, int line, const std::string& detail) {
     ++g_checkFailed;
@@ -110,31 +108,6 @@ void runCase(const std::string& name, const CaseFn& fn) {
     } else {
         ++g_caseFailed;
         std::printf("  FAIL %s\n", name.c_str());
-    }
-}
-
-// KNOWN：已知 core 缺陷的复现用例。断言不变；若缺陷仍在则记 KNOWN（不计失败），
-// 若不再复现则提示 STALE（缺陷可能已修复，需要更新用例）。
-void runKnown(const std::string& name, const std::string& bugRef, const CaseFn& fn) {
-    ++g_caseTotal;
-    const int before = g_checkFailed;
-    std::printf("[KNOWN] %s  (%s)\n", name.c_str(), bugRef.c_str());
-    try {
-        fn();
-    } catch (const std::exception& e) {
-        failAt(__FILE__, __LINE__, std::string("uncaught exception: ") + e.what());
-    } catch (...) {
-        failAt(__FILE__, __LINE__, "uncaught unknown exception");
-    }
-    if (g_checkFailed > before) {
-        ++g_casePassed;
-        ++g_knownReproduced;
-        std::printf("  KNOWN %s (bug reproduced, assertions kept strict)\n", name.c_str());
-    } else {
-        ++g_casePassed;
-        ++g_knownUnexpected;
-        std::printf("  KNOWN-STALE %s (no longer reproduces; bug may be fixed, update test)\n",
-                    name.c_str());
     }
 }
 
@@ -964,7 +937,7 @@ void caseAdminListUsers() {
 
     auto all = call(app, adm.token, "admin.listUsers");
     CHECK_CODE(all, sm::Code::OK);
-    CHECK(all.data.size() == 11);  // 表头 + 10 个种子账号（A001/T001..T003/T900/S001..S005/S900）
+    CHECK(all.data.size() == 12);  // 表头 + 11 个种子账号（A001/T001..T003/T900/S001..S005/S900）
 
     auto students = call(app, adm.token, "admin.listUsers", {{"level", "1"}});
     CHECK_CODE(students, sm::Code::OK);
@@ -1675,6 +1648,8 @@ void caseAdminBackupRestore() {
     // 管理员数量不为 1 的备份 → CONFLICT
     fs::create_directories("backups/bad_twoadmins", ec);
     writeFile("backups/bad_twoadmins/user.txt", "A001|admin123|3|1\nA002|admin123|3|1\n");
+    for (const char* f : {"student.txt", "teacher.txt", "score.txt", "config.txt"})
+        writeFile(std::string("backups/bad_twoadmins/") + f, "");
     CHECK_CODE(call(app, adm2.token, "admin.restore", {{"path", "backups/bad_twoadmins"}}),
                sm::Code::Conflict);
     // 恢复被拒后管理员仍可登录、数据未破坏
@@ -1683,8 +1658,8 @@ void caseAdminBackupRestore() {
 }
 
 void caseAdminRestoreSameSecondSnapshot() {
-    // 已知缺陷：恢复前的自动快照目录名精确到秒；若 restore 与源 backup 同一秒，
-    // 快照会覆盖源备份，导致“恢复”实际无效果。
+    // 回归：恢复前的自动快照与源备份文件同一秒时，快照必须落成不同目录，
+    // 绝不能覆盖源备份，否则“恢复”实际无效果。
     sm::App app;
     CHECK(app.loadAll());
     auto adm = app.login("A001", "admin123");
@@ -1704,15 +1679,14 @@ void caseAdminRestoreSameSecondSnapshot() {
     CHECK(adm2.ok);
     auto view = call(app, adm2.token, "score.view", {{"id", "S001"}});
     CHECK_CODE(view, sm::Code::OK);
-    // 正确行为：恢复后语文应回到 88；同秒碰撞下会停留在 10
+    // 恢复后语文回到 88；自动快照与源备份是两个不同目录
     CHECK(cell(view, findRow(view, "语文"), 1) == "88");
-    // 正确行为：自动快照应与源备份是两个不同目录
     CHECK(backupDirs().size() == 2);
 }
 
 void caseAdminRestoreAcceptsIncompleteBackup() {
-    // 已知缺陷：restore 只强制要求 user.txt，其余四个文件缺失也会“成功”，
-    // 造成数据半新半旧。DESIGN 8 要求整包、全量校验通过才写回。
+    // 回归：DESIGN 8 要求恢复为整包、全量校验通过才写回；
+    // 缺任一份备份文件都必须拒绝，不能恢复出半新半旧的数据。
     sm::App app;
     CHECK(app.loadAll());
     auto adm = app.login("A001", "admin123");
@@ -1723,8 +1697,9 @@ void caseAdminRestoreAcceptsIncompleteBackup() {
     writeFile("backups/incomplete/user.txt", "A001|admin123|3|1\n");
     writeFile("backups/incomplete/student.txt", "S001|张三|男|13800000001|2023|1\n");
     auto restore = call(app, adm.token, "admin.restore", {{"path", "backups/incomplete"}});
-    // 正确行为：缺 score.txt 等应拒绝恢复
+    // 缺 teacher/score/config 等文件 → 拒绝恢复
     CHECK_CODE(restore, sm::Code::Invalid);
+    CHECK_MSG(restore, "备份缺少文件");
 }
 
 // ============================ 通用：system.actions ============================
@@ -1837,21 +1812,16 @@ int main() {
     }
 
     resetSandbox();
-    runKnown("KNOWN-1 restore after same-second backup",
-             "admin_service.hpp:463,494-520 timestamp collision", caseAdminRestoreSameSecondSnapshot);
+    runCase("restore after same-second backup", caseAdminRestoreSameSecondSnapshot);
     resetSandbox();
-    runKnown("KNOWN-2 restore accepts incomplete backup",
-             "admin_service.hpp:500-518 missing full validation",
-             caseAdminRestoreAcceptsIncompleteBackup);
+    runCase("restore rejects incomplete backup", caseAdminRestoreAcceptsIncompleteBackup);
 
     std::printf("\n==== SUMMARY ====\n");
     std::printf("cases: %d total, %d passed, %d failed\n", g_caseTotal, g_casePassed, g_caseFailed);
     std::printf("checks: %d total, %d failed\n", g_checkTotal, g_checkFailed);
-    std::printf("known bugs reproduced: %d, stale known cases: %d\n", g_knownReproduced,
-                g_knownUnexpected);
     if (g_caseFailed == 0 && g_checkFailed == 0) {
         std::printf("ALL BACKEND TESTS PASSED\n");
-        return g_knownUnexpected == 0 ? 0 : 2;
+        return 0;
     }
     std::printf("BACKEND TESTS FAILED\n");
     return 1;

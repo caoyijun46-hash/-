@@ -22,6 +22,7 @@ struct StudentPage {
         rvInfo.set(app.dispatch(token, ui::req("person.info")));
         rvScores.set(app.dispatch(token, ui::req("score.view")));
         rvStats.set(app.dispatch(token, ui::req("stats.personal")));
+        rvLog.set(app.dispatch(token, ui::req("session.loginRecords")));
     }
 
     void render() {
@@ -55,10 +56,10 @@ private:
 
     void tabExport() {
         static ui::Buf subj;
-        if (ImGui::Button("查看登录记录"))
+        if (ImGui::Button("刷新登录记录"))
             rvLog.set(app.dispatch(token, ui::req("session.loginRecords")));
         ImGui::SameLine();
-        ImGui::TextDisabled("（导出个人成绩报表可保存到本地）");
+        ImGui::TextDisabled("导出文件保存在程序目录 exports/student/ 下");
         ImGui::Separator();
         ui::formInput("单科（可空=全部）", subj, false);
         if (ImGui::Button("导出个人成绩报表")) {
