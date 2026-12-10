@@ -6,3 +6,5 @@ exports/
 imgui.ini
 data/log.txt
 data/agent.ini
+.agent_test_sandbox/
+backend_test_sandbox/

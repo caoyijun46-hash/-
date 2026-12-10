@@ -65,6 +65,12 @@ static void setupData() {
 }
 
 int main() {
+    // 在独立沙箱目录运行，避免污染仓库 data/
+    std::error_code ec;
+    fs::path sandbox = fs::current_path() / ".agent_test_sandbox";
+    fs::remove_all(sandbox, ec);
+    fs::create_directories(sandbox, ec);
+    fs::current_path(sandbox, ec);
     setupData();
     sm::App app;
     CHECK(app.loadAll());
