@@ -36,31 +36,6 @@ std::string jsonEsc(const std::string& s) {
     return o;
 }
 
-// 极简 JSON 取值（够用于固定响应结构）
-bool extractStr(const std::string& j, const std::string& key, std::string& out) {
-    std::string pat = "\"" + key + "\"";
-    auto p = j.find(pat);
-    if (p == std::string::npos) return false;
-    p = j.find(':', p);
-    if (p == std::string::npos) return false;
-    p = j.find('"', p);
-    if (p == std::string::npos) return false;
-    std::string v;
-    for (size_t i = p + 1; i < j.size(); ++i) {
-        char c = j[i];
-        if (c == '\\' && i + 1 < j.size()) {
-            char n = j[++i];
-            if (n == 'n') v += '\n';
-            else if (n == 'r') v += '\r';
-            else if (n == 't') v += '\t';
-            else v += n;
-            continue;
-        }
-        if (c == '"') { out = v; return true; }
-        v.push_back(c);
-    }
-    return false;
-}
 
 bool postJson(const std::string& url, const std::string& apiKey, const std::string& body,
               std::string& out, std::string& err) {
@@ -128,66 +103,182 @@ std::string HttpLlmClient::buildRequestBody(const std::vector<ChatMessage>& hist
     for (const auto& m : history) {
         if (!first) o << ",";
         first = false;
-        std::string role = m.role;
-        if (role == "tool") role = "tool";
-        o << "{\"role\":\"" << jsonEsc(role) << "\",\"content\":\"" << jsonEsc(m.content) << "\"";
-        if (role == "tool" && !m.toolName.empty())
-            o << ",\"name\":\"" << jsonEsc(m.toolName) << "\"";
-        o << "}";
+        if (m.role == "tool") {
+            o << "{\"role\":\"tool\",\"tool_call_id\":\"" << jsonEsc(m.toolCallId)
+              << "\",\"content\":\"" << jsonEsc(m.content) << "\"}";
+        } else if (m.role == "assistant" && !m.toolCallsJson.empty()) {
+            // 回放带工具调用的助手消息
+            o << "{\"role\":\"assistant\",\"content\":\"" << jsonEsc(m.content)
+              << "\",\"tool_calls\":" << m.toolCallsJson << "}";
+        } else {
+            o << "{\"role\":\"" << jsonEsc(m.role) << "\",\"content\":\"" << jsonEsc(m.content) << "\"}";
+        }
     }
     o << "]";
-    // 以“函数调用约定”附加工具说明，便于任何兼容接口解析
-    o << ",\"tools\":" << (toolsJson.empty() ? "[]" : toolsJson);
+    if (!toolsJson.empty() && toolsJson != "[]") o << ",\"tools\":" << toolsJson;
     o << "}";
     return o.str();
 }
 
-ChatResponse HttpLlmClient::parseResponse(const std::string& body) const {
+namespace {
+
+// 从 pos 开始找到与之配对的右括号（处理字符串与转义）
+size_t matchBracket(const std::string& s, size_t openPos) {
+    char open = s[openPos];
+    char close = (open == '[') ? ']' : '}';
+    int depth = 0;
+    bool inStr = false;
+    for (size_t i = openPos; i < s.size(); ++i) {
+        char c = s[i];
+        if (inStr) {
+            if (c == 0x5C) ++i;
+            else if (c == '"') inStr = false;
+            continue;
+        }
+        if (c == '"') inStr = true;
+        else if (c == open) ++depth;
+        else if (c == close) { --depth; if (depth == 0) return i; }
+    }
+    return std::string::npos;
+}
+
+// 在 JSON 对象串中取字符串字段
+bool fieldStr(const std::string& obj, const std::string& key, std::string& out) {
+    std::string pat = "\"" + key + "\"";
+    auto p = obj.find(pat);
+    if (p == std::string::npos) return false;
+    p = obj.find(':', p);
+    if (p == std::string::npos) return false;
+    p = obj.find('"', p);
+    if (p == std::string::npos) return false;
+    std::string v;
+    for (size_t i = p + 1; i < obj.size(); ++i) {
+        char c = obj[i];
+        if (c == 0x5C && i + 1 < obj.size()) {
+            char n = obj[++i];
+            if (n == 'n') v += '\n';
+            else if (n == 'r') v += '\r';
+            else if (n == 't') v += '\t';
+            else v += n;
+            continue;
+        }
+        if (c == '"') { out = v; return true; }
+        v.push_back(c);
+    }
+    return false;
+}
+
+// 解析 arguments（JSON 对象串）为 key->value（值统一转字符串）
+std::unordered_map<std::string, std::string> parseArgs(const std::string& args) {
+    std::unordered_map<std::string, std::string> m;
+    size_t i = 0;
+    while (i < args.size()) {
+        auto q1 = args.find('"', i);
+        if (q1 == std::string::npos) break;
+        auto q2 = args.find('"', q1 + 1);
+        if (q2 == std::string::npos) break;
+        std::string key = args.substr(q1 + 1, q2 - q1 - 1);
+        auto colon = args.find(':', q2);
+        if (colon == std::string::npos) break;
+        // 定位值
+        size_t v = colon + 1;
+        while (v < args.size() && (args[v] == ' ' || args[v] == '\n' || args[v] == '\t' || args[v] == '\r')) ++v;
+        std::string val;
+        if (v < args.size() && args[v] == '"') {
+            std::string tmp;
+            size_t j = v + 1;
+            for (; j < args.size(); ++j) {
+                char c = args[j];
+                if (c == 0x5C && j + 1 < args.size()) { tmp.push_back(args[++j]); continue; }
+                if (c == '"') break;
+                tmp.push_back(c);
+            }
+            val = tmp;
+            i = (j < args.size()) ? j + 1 : j;
+        } else {
+            size_t j = v;
+            while (j < args.size() && args[j] != ',' && args[j] != '}') ++j;
+            val = args.substr(v, j - v);
+            // 去空白
+            while (!val.empty() && (val.back() == ' ' || val.back() == '\n' || val.back() == '\r')) val.pop_back();
+            i = j;
+        }
+        m[key] = val;
+    }
+    return m;
+}
+
+}  // namespace
+
+ChatResponse parseOpenAiResponse(const std::string& body) {
     ChatResponse r;
-    // 兼容两种返回：choices[0].message.content / choices[0].message.tool_calls
-    extractStr(body, "content", r.assistantText);
-    // 简化：若含 tool_calls 段，解析 name 与参数（数组内逐个 "name"/"arguments"）
-    auto tc = body.find("tool_calls");
-    if (tc != std::string::npos) {
-        size_t pos = tc;
-        while (true) {
-            auto np = body.find("\"name\"", pos);
-            if (np == std::string::npos) break;
-            std::string name;
-            if (!extractStr(body.substr(np), "name", name)) break;
-            ToolCall call;
-            call.name = name;
-            auto ap = body.find("\"arguments\"", np);
-            std::string argsRaw;
-            if (ap != std::string::npos && extractStr(body.substr(ap), "arguments", argsRaw)) {
-                // arguments 是 JSON 字符串：{"subject":"语文"}
-                auto k = argsRaw.find("\"");
-                if (k != std::string::npos) {
-                    size_t i = k;
-                    while (i < argsRaw.size()) {
-                        auto q1 = argsRaw.find('"', i);
-                        if (q1 == std::string::npos) break;
-                        auto q2 = argsRaw.find('"', q1 + 1);
-                        if (q2 == std::string::npos) break;
-                        std::string key = argsRaw.substr(q1 + 1, q2 - q1 - 1);
-                        auto colon = argsRaw.find(':', q2);
-                        if (colon == std::string::npos) break;
-                        auto v1 = argsRaw.find('"', colon);
-                        std::string val;
-                        if (v1 != std::string::npos) {
-                            auto v2 = argsRaw.find('"', v1 + 1);
-                            if (v2 != std::string::npos) val = argsRaw.substr(v1 + 1, v2 - v1 - 1);
+    // 定位 message 对象
+    auto mp = body.find("\"message\"");
+    if (mp == std::string::npos) {
+        // 可能是错误对象
+        std::string err;
+        if (fieldStr(body, "message", err)) r.assistantText = "（接口错误）" + err;
+        return r;
+    }
+    auto objOpen = body.find('{', mp);
+    if (objOpen == std::string::npos) return r;
+    size_t objClose = matchBracket(body, objOpen);
+    if (objClose == std::string::npos) objClose = body.size();
+    std::string msg = body.substr(objOpen, objClose - objOpen + 1);
+
+    // content（可能为空字符串）
+    fieldStr(msg, "content", r.assistantText);
+
+    // tool_calls 数组
+    auto tp = msg.find("\"tool_calls\"");
+    if (tp != std::string::npos) {
+        auto arrOpen = msg.find('[', tp);
+        if (arrOpen != std::string::npos) {
+            size_t arrClose = matchBracket(msg, arrOpen);
+            std::string arr = msg.substr(arrOpen, arrClose == std::string::npos ? std::string::npos
+                                                                               : arrClose - arrOpen + 1);
+            size_t pos = 0;
+            while (true) {
+                auto fnp = arr.find("\"function\"", pos);
+                if (fnp == std::string::npos) break;
+                auto fo = arr.find('{', fnp);
+                if (fo == std::string::npos) break;
+                size_t fc = matchBracket(arr, fo);
+                std::string fnObj = arr.substr(fo, fc == std::string::npos ? std::string::npos : fc - fo + 1);
+                ToolCall call;
+                fieldStr(fnObj, "name", call.name);
+                std::string argsStr;
+                if (fieldStr(fnObj, "arguments", argsStr)) call.args = parseArgs(argsStr);
+                // tool_call id 位于 "function" 之前的外层对象里
+                {
+                    auto idp = arr.rfind("\"id\"", fnp);
+                    if (idp != std::string::npos) {
+                        auto c = arr.find(':', idp);
+                        auto q1 = arr.find('"', c);
+                        if (c != std::string::npos && q1 != std::string::npos) {
+                            auto q2 = arr.find('"', q1 + 1);
+                            if (q2 != std::string::npos) call.id = arr.substr(q1 + 1, q2 - q1 - 1);
                         }
-                        call.args[key] = val;
-                        i = q2 + 1;
                     }
                 }
+                r.toolCalls.push_back(call);
+                pos = (fc == std::string::npos) ? arr.size() : fc + 1;
             }
-            r.toolCalls.push_back(call);
-            pos = np + 1;
         }
     }
+    if (!r.toolCalls.empty()) r.assistantToolCallsJson =
+        [&]() {
+            auto tp2 = msg.find("\"tool_calls\"");
+            auto arrOpen = msg.find('[', tp2);
+            size_t arrClose = matchBracket(msg, arrOpen);
+            return msg.substr(arrOpen, arrClose == std::string::npos ? std::string::npos
+                                                                     : arrClose - arrOpen + 1);
+        }();
     return r;
+}
+
+ChatResponse HttpLlmClient::parseResponse(const std::string& body) const {
+    return parseOpenAiResponse(body);
 }
 
 ChatResponse HttpLlmClient::chat(const std::vector<ChatMessage>& history,

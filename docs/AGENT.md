@@ -74,3 +74,20 @@ if (!ep.empty()) cli = std::make_unique<sm::agent::HttpLlmClient>(ep, key, model
 `tests/agent_mock_test.cpp` 用脚本化的 Mock LlmClient 验证了完整工具循环
 （自然语言 → 工具调用 → dispatch → 结果回填 → 最终回答），无需网络。
 构建：`build_tests.bat`。
+
+## 6. 当前已部署的代理（本课程环境）
+
+服务器 `39.107.115.194`（阿里云轻量）上跑一个极简 OpenAI 兼容代理（systemd 服务 `llm_proxy`，
+脚本 `/opt/llm_proxy.py`，环境变量 `/etc/llm_proxy.env`），转发到 DeepSeek。客户端侧：
+
+```ini
+endpoint=http://39.107.115.194/v1/chat/completions
+key=cyj666
+model=deepseek-chat
+```
+
+- 代理用 `Authorization: Bearer cyj666` 做本地鉴权，再换成服务器上的 DeepSeek key 转发。
+- 工具名映射：DeepSeek 要求函数名匹配 `^[a-zA-Z0-9_-]+$`，而动作名含 `.`，故客户端把
+  `teacher.setScore` ↔ `teacher_setScore`（`.` ↔ `_`）双向映射，模型看到的是下划线名。
+- 已实测：模型能自主调用工具、拿回数据、组织中文回答。
+- 恢复原 80 端口服务（gobang）：`docker start gobang`。

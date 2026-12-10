@@ -26,4 +26,7 @@ private:
     std::string model_;
 };
 
+// 解析 OpenAI 兼容响应体（独立函数，便于离线单测，无需网络）。
+ChatResponse parseOpenAiResponse(const std::string& body);
+
 }  // namespace sm::agent

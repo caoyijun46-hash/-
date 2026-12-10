@@ -14,8 +14,11 @@ namespace sm::agent {
 
 // 一次完整的“自然语言 → 工具调用 → 再总结”循环（最多若干轮）。
 struct TurnLog {
-    std::string role;   // "user" / "assistant" / "tool"
+    std::string role;          // "user" / "assistant" / "tool"
     std::string text;
+    std::string toolName;      // tool 消息
+    std::string toolCallId;    // tool 消息
+    std::string toolCallsJson; // assistant 消息（含工具调用）
 };
 
 class Assistant {

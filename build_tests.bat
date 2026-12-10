@@ -13,6 +13,12 @@ if errorlevel 1 exit /b 1
 bin\agent_mock_test.exe
 if errorlevel 1 set FAILED=1
 
+echo === Build^&Run: llm parse test ===
+g++ %FLAGS% tests/llm_parse_test.cpp core/agent/agent_hooks.cpp core/agent/http_llm_client.cpp -lwinhttp -o bin/llm_parse_test.exe
+if errorlevel 1 exit /b 1
+bin\llm_parse_test.exe
+if errorlevel 1 set FAILED=1
+
 if exist tests\backend_test.cpp (
     echo === Build^&Run: backend integration test ===
     g++ %FLAGS% tests/backend_test.cpp -o bin/backend_test.exe

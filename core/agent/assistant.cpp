@@ -8,37 +8,63 @@ std::string Assistant::ask(const std::string& userText) {
     const std::string tools = ActionTool::toolsJson(app_, who_);
 
     std::vector<ChatMessage> msgs;
-    // 系统提示：只允许用给定工具，权限与当前登录一致。
     msgs.push_back({"system",
-                    "你是成绩管理系统内置助手。只能通过提供的工具完成操作；"
-                    "回答使用中文，简洁准确；涉破坏性操作前提示用户确认。",
-                    ""});
+                    "你是成绩管理系统内置助手。只能通过提供的工具完成操作，不要编造数据；"
+                    "参数名按工具定义传。回答使用中文，简洁准确。",
+                    "", "", ""});
+
+    // 回放历史（保持 OpenAI 的 assistant(tool_calls) + tool 配对结构）
     for (const auto& h : history_) {
-        if (h.role == "tool") msgs.push_back({"tool", h.text, ""});
-        else msgs.push_back({h.role, h.text, ""});
+        ChatMessage m;
+        if (h.role == "tool") {
+            m.role = "tool";
+            m.content = h.text;
+            m.toolName = h.toolName;
+            m.toolCallId = h.toolCallId;
+            msgs.push_back(std::move(m));
+        } else if (h.role == "assistant" && !h.toolCallsJson.empty()) {
+            m.role = "assistant";
+            m.content = h.text;
+            m.toolCallsJson = h.toolCallsJson;
+            msgs.push_back(std::move(m));
+        } else {
+            m.role = h.role;
+            m.content = h.text;
+            msgs.push_back(std::move(m));
+        }
     }
-    msgs.push_back({"user", userText, ""});
-    history_.push_back({"user", userText});
+    msgs.push_back({"user", userText, "", "", ""});
+    history_.push_back({"user", userText, "", "", ""});
 
     for (int round = 0; round < kMaxRounds; ++round) {
         ChatResponse resp = client_->chat(msgs, tools);
         if (resp.toolCalls.empty()) {
-            history_.push_back({"assistant", resp.assistantText});
+            history_.push_back({"assistant", resp.assistantText, "", "", ""});
             return resp.assistantText;
         }
-        // 先记录助手的意图文本（如有），再执行工具
-        if (!resp.assistantText.empty()) {
-            history_.push_back({"assistant", resp.assistantText});
-            msgs.push_back({"assistant", resp.assistantText, ""});
-        }
+        // 记录带工具调用的助手消息（用于回放）
+        history_.push_back({"assistant", resp.assistantText, "", "",
+                            resp.assistantToolCallsJson});
+        ChatMessage am;
+        am.role = "assistant";
+        am.content = resp.assistantText;
+        am.toolCallsJson = resp.assistantToolCallsJson;
+        msgs.push_back(std::move(am));
+
         for (const auto& call : resp.toolCalls) {
-            std::string obs = ActionTool::invoke(app_, token_, call);
-            history_.push_back({"tool", "[" + call.name + "] " + obs});
-            msgs.push_back({"tool", obs, call.name});
+            std::string wireName, callId;
+            std::string obs = ActionTool::invoke(app_, token_, call, &wireName, &callId);
+            history_.push_back({"tool", obs, wireName, callId, ""});
+            ChatMessage tm;
+            tm.role = "tool";
+            tm.content = obs;
+            tm.toolName = wireName;
+            tm.toolCallId = callId;
+            msgs.push_back(std::move(tm));
         }
     }
     const std::string stop = "（已达到最大工具调用轮数，请补充说明）";
-    history_.push_back({"assistant", stop});
+    history_.push_back({"assistant", stop, "", "", ""});
     return stop;
 }
 

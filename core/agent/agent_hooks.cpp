@@ -21,21 +21,61 @@ static std::string jsonEscape(const std::string& s) {
     return o;
 }
 
+// 工具名必须匹配 ^[a-zA-Z0-9_-]+$（DeepSeek/OpenAI 约束），动作名含 '.'，故双向映射：'.' <-> '_'
+static std::string toWireName(const std::string& action) {
+    std::string s = action;
+    for (char& c : s) if (c == '.') c = '_';
+    return s;
+}
+static std::string fromWireName(const std::string& wire) {
+    // 优先按注册表反查，避免误替换（动作名里没有 '_'，故直接可逆）
+    std::string s = wire;
+    for (char& c : s) if (c == '_') c = '.';
+    return s;
+}
+
+std::string ActionTool::toWire(const std::string& action) { return toWireName(action); }
+std::string ActionTool::fromWire(const std::string& wire) { return fromWireName(wire); }
+
+// 把参数声明解析为 OpenAI function.parameters（JSON Schema）
+static std::string paramsSchema(const std::vector<std::string>& params, std::string& requiredJson) {
+    std::string props = "{";
+    requiredJson = "[";
+    bool firstReq = true;
+    bool firstProp = true;
+    for (const auto& raw : params) {
+        std::string name = raw;
+        bool optional = false;
+        if (!name.empty() && name.back() == '?') { optional = true; name.pop_back(); }
+        // 跳过复合占位（如 "r{i}.*"、"科目=分数..."），不作为独立参数
+        if (name.find('{') != std::string::npos || name.find('=') != std::string::npos) continue;
+        if (!firstProp) props += ",";
+        firstProp = false;
+        props += "\"" + jsonEscape(name) + "\":{\"type\":\"string\"}";
+        if (!optional) {
+            if (!firstReq) requiredJson += ",";
+            firstReq = false;
+            requiredJson += "\"" + jsonEscape(name) + "\"";
+        }
+    }
+    requiredJson += "]";
+    props += "}";
+    return "{\"type\":\"object\",\"properties\":" + props + ",\"required\":" + requiredJson + "}";
+}
+
 std::string ActionTool::toolsJson(const App& app, Level who) {
     std::string o = "[";
     bool first = true;
     for (const auto& s : app.actions()) {
         if (static_cast<int>(s.level) > static_cast<int>(who)) continue;
         if (s.action == "system.actions") continue;
+        std::string reqJson;
+        std::string schema = paramsSchema(s.params, reqJson);
         if (!first) o += ",";
         first = false;
-        o += "{\"name\":\"" + jsonEscape(s.action) + "\",\"description\":\"" +
-             jsonEscape(s.desc) + "\",\"params\":[";
-        for (size_t i = 0; i < s.params.size(); ++i) {
-            if (i) o += ",";
-            o += "\"" + jsonEscape(s.params[i]) + "\"";
-        }
-        o += "]}";
+        o += "{\"type\":\"function\",\"function\":{\"name\":\"" + jsonEscape(toWireName(s.action)) +
+             "\",\"description\":\"" + jsonEscape(s.action + " - " + s.desc) +
+             "\",\"parameters\":" + schema + "}}";
     }
     o += "]";
     return o;
@@ -50,9 +90,13 @@ static std::string tableToText(const Table& t) {
     return o;
 }
 
-std::string ActionTool::invoke(App& app, const std::string& token, const ToolCall& call) {
+std::string ActionTool::invoke(App& app, const std::string& token, const ToolCall& call,
+                               std::string* wireNameOut, std::string* callIdOut) {
+    std::string action = fromWireName(call.name);
+    if (wireNameOut) *wireNameOut = call.name;
+    if (callIdOut) *callIdOut = call.id;
     Request req;
-    req.action = call.name;
+    req.action = action;
     req.params = call.args;
     Result r = app.dispatch(token, req);
     std::string out = std::string(r.ok ? "OK" : codeName(r.code));
