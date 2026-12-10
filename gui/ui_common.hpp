@@ -39,7 +39,7 @@ inline void renderTable(const sm::Table& t, const char* id, float maxHeight = 32
     }
     float avail = ImGui::GetContentRegionAvail().y;
     float height = avail < maxHeight ? avail : maxHeight;
-    if (height < 120.0f) height = 120.0f;
+    if (height < 80.0f) height = 80.0f;
     if (ImGui::BeginTable(id, static_cast<int>(t[0].size()),
                           ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg |
                               ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollY |
@@ -163,5 +163,22 @@ inline void formButtonsBegin() { ImGui::Dummy(ImVec2(0, 2)); }
 inline void formButtonRow() { ImGui::NewLine(); }
 
 
+
+// 通用修改密码组件（任何登录用户都可调用，按 token 自取账号）
+inline void changePasswordBox(sm::App& app, const std::string& token) {
+    static Buf oldP, newP;
+    static ResultView rv;
+    ImGui::Text("修改密码");
+    formInput("旧密码", oldP, true);
+    formInput("新密码（≥6位）", newP, true);
+    if (ImGui::Button("修改密码")) {
+        sm::Request r = req("session.changePassword");
+        r.params["oldPassword"] = oldP.str();
+        r.params["newPassword"] = newP.str();
+        rv.set(app.dispatch(token, r));
+        if (rv.last.ok) { oldP.set(""); newP.set(""); }
+    }
+    rv.render("pwd_change_tbl", 160.0f);
+}
 
 }  // namespace ui

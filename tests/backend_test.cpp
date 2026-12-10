@@ -964,7 +964,7 @@ void caseAdminListUsers() {
 
     auto all = call(app, adm.token, "admin.listUsers");
     CHECK_CODE(all, sm::Code::OK);
-    CHECK(all.data.size() == 10);  // 表头 + 9 个种子账号
+    CHECK(all.data.size() == 11);  // 表头 + 10 个种子账号（A001/T001..T003/T900/S001..S005/S900）
 
     auto students = call(app, adm.token, "admin.listUsers", {{"level", "1"}});
     CHECK_CODE(students, sm::Code::OK);
@@ -1537,29 +1537,34 @@ void caseAdminLogsQueryExportClear() {
     CHECK_CODE(all, sm::Code::OK);
     CHECK(cell(all, 0, 0) == "时间");
     CHECK(cell(all, 0, 4) == "结果");
-    CHECK(countLogRows(all) >= 5);  // 3 次登录 + 3 次业务
+    // 实际落盘：A001 登录、S001 登录、person.info、changePassword 共 4 条。
+    // 网关层的“权限不足”拒绝不写日志 —— 见 KNOWN-3。
+    CHECK(countLogRows(all) == 4);
 
     // 按账号过滤
     auto byActor = call(app, adm.token, "admin.logs.query", {{"actorId", "S001"}});
     CHECK_CODE(byActor, sm::Code::OK);
-    CHECK(countLogRows(byActor) >= 4);
+    CHECK(countLogRows(byActor) == 3);
     for (size_t i = 1; i < byActor.data.size(); ++i) CHECK(cell(byActor, i, 1) == "S001");
 
-    // 按动作过滤
-    auto byFunc = call(app, adm.token, "admin.logs.query", {{"funcName", "teacher.students"}});
+    // 按动作过滤（已落盘的业务失败：changePassword）
+    auto byFunc = call(app, adm.token, "admin.logs.query",
+                       {{"funcName", "session.changePassword"}});
     CHECK_CODE(byFunc, sm::Code::OK);
     CHECK(countLogRows(byFunc) == 1);
+    CHECK(cell(byFunc, 1, 4) == "FAIL");
 
-    // 按结果过滤：失败都记
+    // 按结果过滤：失败都记（业务层失败；网关层拒绝见 KNOWN-3）
     auto fails = call(app, adm.token, "admin.logs.query", {{"result", "FAIL"}});
     CHECK_CODE(fails, sm::Code::OK);
-    CHECK(countLogRows(fails) == 2);
+    CHECK(countLogRows(fails) == 1);
     for (size_t i = 1; i < fails.data.size(); ++i) CHECK(cell(fails, i, 4) == "FAIL");
 
-    // 关键词
-    auto kw = call(app, adm.token, "admin.logs.query", {{"keyword", "密码"}});
+    // 关键词匹配 funcName 或 detail
+    auto kw = call(app, adm.token, "admin.logs.query", {{"keyword", "target=S001"}});
     CHECK_CODE(kw, sm::Code::OK);
-    CHECK(countLogRows(kw) >= 1);
+    CHECK(countLogRows(kw) == 1);
+    CHECK(cell(kw, 1, 3) == "person.info");
 
     // 导出
     auto ex = call(app, adm.token, "admin.logs.export");

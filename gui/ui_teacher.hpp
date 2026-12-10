@@ -102,6 +102,7 @@ struct TeacherPage {
             if (ImGui::BeginTabItem("成绩录入", nullptr, ui::debugTabFlag(1))) { tabScores(); ImGui::EndTabItem(); }
             if (ImGui::BeginTabItem("排名与统计", nullptr, ui::debugTabFlag(2))) { tabStats(); ImGui::EndTabItem(); }
             if (ImGui::BeginTabItem("导入导出", nullptr, ui::debugTabFlag(3))) { tabIO(); ImGui::EndTabItem(); }
+            if (ImGui::BeginTabItem("账号", nullptr, ui::debugTabFlag(4))) { ui::changePasswordBox(app, token); ImGui::EndTabItem(); }
             ImGui::EndTabBar();
         }
     }

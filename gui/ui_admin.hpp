@@ -30,6 +30,7 @@ struct AdminPage {
             if (ImGui::BeginTabItem("科目配置", nullptr, ui::debugTabFlag(2))) { tabSubjects(); ImGui::EndTabItem(); }
             if (ImGui::BeginTabItem("日志", nullptr, ui::debugTabFlag(3))) { tabLogs(); ImGui::EndTabItem(); }
             if (ImGui::BeginTabItem("备份恢复", nullptr, ui::debugTabFlag(4))) { tabBackup(); ImGui::EndTabItem(); }
+            if (ImGui::BeginTabItem("账号", nullptr, ui::debugTabFlag(5))) { ui::changePasswordBox(app, token); ImGui::EndTabItem(); }
             ImGui::EndTabBar();
         }
         confirmModal();

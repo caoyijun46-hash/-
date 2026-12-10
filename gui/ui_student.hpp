@@ -73,21 +73,6 @@ private:
         rvLog.render("log_tbl");
     }
 
-    void changePwd() {
-        static ui::Buf oldP, newP;
-        ImGui::Text("修改密码");
-        ui::formInput("旧密码", oldP, true);
-        ui::formInput("新密码（≥6位）", newP, true);
-        if (ImGui::Button("修改密码")) {
-            sm::Request r;
-            r.action = "session.changePassword";
-            r.params["oldPassword"] = oldP.str();
-            r.params["newPassword"] = newP.str();
-            rvPwd.set(app.dispatch(token, r));
-            if (rvPwd.last.ok) { oldP.set(""); newP.set(""); }
-        }
-        rvPwd.render("pwd_tbl");
-    }
-};
+    void changePwd() { ui::changePasswordBox(app, token); }};
 
 }  // namespace ui
