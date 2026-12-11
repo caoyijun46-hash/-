@@ -80,7 +80,7 @@ struct TeacherPage {
             }
             ImGui::EndCombo();
         }
-        if (myClasses.empty()) { ImGui::SameLine(); ImGui::TextDisabled("（未分配班级，请联系管理员）"); }
+        if (myClasses.empty()) { ImGui::SameLine(); ImGui::TextUnformatted("（未分配班级）"); }
     }
 
     sm::Request base(const char* action) const {
@@ -103,7 +103,6 @@ struct TeacherPage {
             if (ImGui::BeginTabItem("导入导出", nullptr, ui::debugTabFlag(3))) { tabIO(); ImGui::EndTabItem(); }
             ImGui::EndTabBar();
         }
-        ui::tabSwitchHint(4);
     }
 
 private:
@@ -122,7 +121,7 @@ private:
     }
 
     void tabStudents() {
-        ui::pageHeader("学生管理", "点击表格中某一行，可在右侧编辑其信息");
+        ui::pageHeader("学生管理", "");
         static ui::Buf kw;
         ImGui::TextUnformatted("检索"); ImGui::SameLine(80);
         ImGui::SetNextItemWidth(240);
@@ -152,10 +151,10 @@ private:
         ImGui::SameLine();
         ImGui::BeginChild("##stuEdit", ImVec2(0, 380), true);
         if (selStudent <= 0) {
-            ImGui::TextDisabled("← 点击左侧任意学生进行编辑");
+            ImGui::TextUnformatted("← 点击左侧学生");
         } else {
             ImGui::Text("编辑：%s", eName.str().c_str());
-            ImGui::TextDisabled("学号 %s", eId.str().c_str());
+            ImGui::Text("学号 %s", eId.str().c_str());
             ImGui::Separator();
             // 姓名/手机号仅填即改；性别下拉按当前值预填，仅改时提交差异
             ui::formInput("姓名", eName);
@@ -186,8 +185,8 @@ private:
     }
 
     void tabScores() {
-        ui::pageHeader("成绩录入", "先点左侧学生，再在右侧为该生录入/修改/删除各科成绩");
-        if (!hasClass()) { ImGui::TextDisabled("（请先在顶部选择班级）"); return; }
+        ui::pageHeader("成绩录入", "");
+        if (!hasClass()) { ImGui::TextUnformatted("（请先选择班级）"); return; }
         // 班级成绩总表（点行选中学生）
         if (!scoreLoaded) {
             scoreLoaded = true;
@@ -212,7 +211,7 @@ private:
         ImGui::SameLine();
         ImGui::BeginChild("##editor", ImVec2(0, panelH), true);
         if (selStudent <= 0) {
-            ImGui::TextDisabled("← 点击左侧学生，编辑其成绩");
+            ImGui::TextUnformatted("← 点击左侧学生");
         } else {
             ImGui::Text("学生：%s", eId.str().c_str());
             ImGui::Separator();
@@ -252,7 +251,7 @@ private:
     }
 
     void tabStats() {
-        ui::pageHeader("排名与统计", "切换子视图查看排名 / 各科统计 / 分数分布");
+        ui::pageHeader("排名与统计", "");
         static int sub = [] { const char* e = std::getenv("SM_SUB"); return e ? std::atoi(e) : 0; }();
         static bool subLoaded[3] = {false, false, false};
         auto loadSub = [&](int i) {
@@ -296,11 +295,9 @@ private:
                 rvRank.set(app.dispatch(token, r));
                 if (!rvRank.last.ok) toast.fromResult(rvRank.last);
             }
-            ImGui::TextDisabled("班级：%s", hasClass() ? classLabel(grade, cls).c_str() : "未选择");
             rvRank.render("rank_tbl", 380.0f);
         } else if (sub == 1) {
             if (ImGui::Button("刷新") && hasClass()) rvStats.set(app.dispatch(token, base("teacher.stats")));
-            ImGui::TextDisabled("班级：%s", hasClass() ? classLabel(grade, cls).c_str() : "未选择");
             rvStats.render("stats_tbl", 380.0f);
         } else {
             if (ImGui::Button("刷新") && hasClass()) rvDist.set(app.dispatch(token, base("stats.distribution")));
@@ -318,12 +315,11 @@ private:
     }
 
     void tabIO() {
-        ui::pageHeader("导入导出", "导出可原样再导入，形成闭环");
+        ui::pageHeader("导入导出", "");
         static int kind = 0;
         static const char* kindsLabel[] = {"成绩单", "排名表", "学生信息", "统计报表"};
         static const char* kindsKey[] = {"scores", "ranking", "info", "stats"};
         ui::sectionLabel("导出班级数据");
-        ImGui::TextDisabled("导出到 exports/teacher/，成功后路径自动复制到剪贴板");
         ui::formCombo("导出类型", &kind, {kindsLabel[0], kindsLabel[1], kindsLabel[2], kindsLabel[3]});
         if (ImGui::Button("导出") && hasClass()) {
             sm::Request r = base("teacher.export");
@@ -336,7 +332,6 @@ private:
             } else toast.fromResult(res);
         }
         ui::sectionLabel("批量导入成绩");
-        ImGui::TextDisabled("格式：id|name|科目1|科目2|...（与导出的成绩单一致），任一行出错则整批不写入");
         static ui::Buf path;
         // 从已导出文件里选，避免手打路径
         static std::vector<std::string> files;
@@ -352,7 +347,7 @@ private:
             pick = -1;
         }
         ImGui::SameLine();
-        ImGui::TextDisabled("找到 %d 个文件", static_cast<int>(files.size()));
+        ImGui::Text("找到 %d 个文件", static_cast<int>(files.size()));
         if (!files.empty()) {
             ImGui::SetNextItemWidth(-1);
             if (ImGui::BeginCombo("##pickfile", pick >= 0 ? files[pick].c_str() : "（选择导出的文件）")) {
@@ -361,7 +356,7 @@ private:
                 ImGui::EndCombo();
             }
         }
-        ui::formInput("文件路径", path, "如 exports/teacher/scores_20231_xxx.txt");
+        ui::formInput("文件路径", path, "");
         if (ImGui::Button("导入") && hasClass()) {
             sm::Request r = base("teacher.import");
             r.params["file"] = path.str();

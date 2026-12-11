@@ -278,11 +278,6 @@ inline ImGuiTabItemFlags debugTabFlag(int index) {
     return pendingTabIndex() == index ? ImGuiTabItemFlags_SetSelected : 0;
 }
 
-// 标签栏下方的一行键盘提示（视觉弱化，不抢注意力）。
-inline void tabSwitchHint(int count) {
-    ImGui::TextDisabled("提示：按 Alt+1~%d 快速切换标签页", count);
-}
-
 inline bool dangerButton(const char* label) {
     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.55f, 0.18f, 0.18f, 1));
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.70f, 0.24f, 0.24f, 1));

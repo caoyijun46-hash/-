@@ -36,7 +36,6 @@ struct AdminPage {
             if (ImGui::BeginTabItem("备份恢复", nullptr, ui::debugTabFlag(4))) { tabBackup(); ImGui::EndTabItem(); }
             ImGui::EndTabBar();
         }
-        ui::tabSwitchHint(5);
         confirmModal();
         createModal();
     }
@@ -78,7 +77,7 @@ private:
 
     // ---------------- 账号 ----------------
     void tabUsers() {
-        ui::pageHeader("账号管理", "账号由管理员统一创建；本人账号不可删除/停用");
+        ui::pageHeader("账号管理", "");
         static ui::Buf kw;
         static int levelFilter = 0;
         if (!loadedUsers) { loadedUsers = true; rvUsers.set(app.dispatch(token, ui::req("admin.listUsers"))); }
@@ -113,7 +112,6 @@ private:
         ImGui::SameLine();
         ImGui::BeginChild("##usersOps", ImVec2(0, 0), true);
         ui::sectionLabel("对账号操作");
-        ImGui::TextDisabled("输入学号后选择操作");
         ui::formInput("目标学号", tid);
         ImGui::Spacing();
         if (ImGui::Button("重置密码", ImVec2(-1, 0))) {
@@ -205,7 +203,7 @@ private:
 
     // ---------------- 成绩 ----------------
     void tabScores() {
-        ui::pageHeader("成绩管理", "可修改任意学生的任意科目成绩（受科目区间约束）");
+        ui::pageHeader("成绩管理", "");
         static ui::Buf id, subj, val;
         static ui::ResultView rv;
         ui::formInput("学号", id, "如 S001");
@@ -227,7 +225,7 @@ private:
 
     // ---------------- 科目 ----------------
     void tabSubjects() {
-        ui::pageHeader("科目配置", "删除科目会连带删除所有该科成绩；改上下限会把超限分数钳到边界");
+        ui::pageHeader("科目配置", "");
         if (!loadedSubjects) { loadedSubjects = true; rvSubjects.set(app.dispatch(token, ui::req("admin.subject.list"))); }
         if (ImGui::Button("刷新")) rvSubjects.set(app.dispatch(token, ui::req("admin.subject.list")));
         rvSubjects.render("subj_tbl", 220.0f);
@@ -267,7 +265,7 @@ private:
 
     // ---------------- 日志 ----------------
     void tabLogs() {
-        ui::pageHeader("操作日志", "登录、增删改、导出等操作均有记录（最新在上）");
+        ui::pageHeader("操作日志", "");
         static ui::Buf kw;
         if (!loadedLogs) { loadedLogs = true; rvLogs.set(app.dispatch(token, ui::req("admin.logs.query"))); }
         ImGui::TextUnformatted("关键词"); ImGui::SameLine(70); ImGui::SetNextItemWidth(220);
@@ -297,7 +295,7 @@ private:
 
     // ---------------- 备份 ----------------
     void tabBackup() {
-        ui::pageHeader("备份恢复", "备份位于 backups/，恢复前会自动快照当前数据");
+        ui::pageHeader("备份恢复", "");
         if (!loadedBackups) { loadedBackups = true; rvBackups.set(app.dispatch(token, ui::req("admin.backupList"))); }
         if (ImGui::Button("立即备份")) {
             sm::Result res = app.dispatch(token, ui::req("admin.backup"));
@@ -310,7 +308,7 @@ private:
         static int selBackup = -1;
         const auto& t = rvBackups.last.data;
         if (t.size() <= 1) {
-            ImGui::TextDisabled("暂无备份，点击「立即备份」创建第一份");
+            ImGui::TextUnformatted("暂无备份");
             return;
         }
         if (ImGui::BeginTable("bk_tbl", 2, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY, ImVec2(0, 240))) {
