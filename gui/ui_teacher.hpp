@@ -27,6 +27,11 @@ struct TeacherPage {
     ui::ResultView rvRank, rvStats, rvDist;
     bool loadedOnce = false;
 
+    // 分数分布：可选的科目列表（来自本班首个学生的 score.view，供选择器）
+    std::vector<std::string> subjects;
+    int subjIdx = -1;          // -1 = 全部科目合计
+    bool subjectsLoaded = false;
+
     // 选中行
     int selStudent = -1;          // rvStudents.data 的行号（1 起）
     ui::Buf eId, eName, ePhone;
@@ -250,6 +255,37 @@ private:
         }
     }
 
+    // 取本班首个学生的成绩表，得到科目名列表（供分数分布选择器）
+    void loadSubjects() {
+        subjectsLoaded = true;
+        if (!hasClass()) return;
+        sm::Result stu = app.dispatch(token, base("teacher.students"));
+        if (!stu.ok || stu.data.size() < 2) return;
+        std::string firstId;
+        for (size_t c = 0; c < stu.data[0].size() && stu.data[1].size() > c; ++c)
+            if (stu.data[0][c] == "id") { firstId = stu.data[1][c]; break; }
+        if (firstId.empty()) return;
+        sm::Request r = ui::req("score.view");
+        r.params["id"] = firstId;
+        sm::Result sc = app.dispatch(token, r);
+        if (!sc.ok) return;
+        for (size_t i = 1; i < sc.data.size(); ++i) {
+            if (sc.data[i].empty()) continue;
+            const std::string& k = sc.data[i][0];
+            if (k == "总分" || k == "平均") break;  // 科目行在前，统计行在后
+            subjects.push_back(k);
+        }
+    }
+
+    void reloadDistribution() {
+        if (!hasClass()) return;
+        sm::Request r = base("stats.distribution");
+        if (subjIdx >= 0 && subjIdx < static_cast<int>(subjects.size()))
+            r.params["subject"] = subjects[subjIdx];
+        rvDist.set(app.dispatch(token, r));
+        if (!rvDist.last.ok) toast.fromResult(rvDist.last);
+    }
+
     void tabStats() {
         ui::pageHeader("排名与统计", "");
         static int sub = [] { const char* e = std::getenv("SM_SUB"); return e ? std::atoi(e) : 0; }();
@@ -302,12 +338,26 @@ private:
         } else {
             if (ImGui::Button("刷新") && hasClass()) rvDist.set(app.dispatch(token, base("stats.distribution")));
             if (rvDist.has && rvDist.last.ok && rvDist.last.data.size() > 1) {
-                float w = ImGui::GetContentRegionAvail().x - 16.0f;
-                if (w < 640.0f) w = 640.0f;
-                float half = (w - 12.0f) * 0.5f;
-                ImGui::BeginGroup(); ImGui::Text("分数段柱状图"); ui::barChart(rvDist.last.data, ImVec2(half, 210)); ImGui::EndGroup();
+                // 科目选择器：全部科目 / 单科。单科时统计对象是“学生”，避免多科人次混在一起看不清。
+                if (!subjectsLoaded && hasClass()) loadSubjects();
                 ImGui::SameLine();
-                ImGui::BeginGroup(); ImGui::Text("分数段分布（人次）"); ui::distributionBar(rvDist.last.data, ImVec2(half, 120)); ImGui::EndGroup();
+                ImGui::SetNextItemWidth(160);
+                const char* preview = subjIdx < 0 ? "全部科目" : subjects[subjIdx].c_str();
+                if (ImGui::BeginCombo("##distSubj", preview)) {
+                    if (ImGui::Selectable("全部科目", subjIdx < 0)) { subjIdx = -1; reloadDistribution(); }
+                    for (int i = 0; i < static_cast<int>(subjects.size()); ++i)
+                        if (ImGui::Selectable(subjects[i].c_str(), subjIdx == i)) { subjIdx = i; reloadDistribution(); }
+                    ImGui::EndCombo();
+                }
+                int total = 0;
+                for (size_t i = 1; i < rvDist.last.data.size(); ++i) {
+                    try { total += std::stoi(rvDist.last.data[i][1]); } catch (...) {}
+                }
+                float w = ImGui::GetContentRegionAvail().x - 16.0f;
+                if (w < 420.0f) w = 420.0f;
+                std::string title = subjIdx < 0 ? "全部科目（人次）" : subjects[subjIdx] + "（人数）";
+                ImGui::Text("分数段：%s  共 %d", title.c_str(), total);
+                ui::barChart(rvDist.last.data, ImVec2(w, 300.0f));
             } else {
                 rvDist.render("dist_tbl");
             }

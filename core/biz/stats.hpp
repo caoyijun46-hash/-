@@ -80,13 +80,27 @@ inline std::map<std::string, int> competitiveRanks(
 }
 
 // 分数段统计：<60,60-69,70-79,80-89,90-100（全科合计人次）
-inline Table distributionTable(const ServiceContext& c, int grade, const std::string& cls) {
+// 班级分数段分布。subject 为空=所有科目合计（人次）；指定科目=仅该科（人数），更可读。
+inline Table distributionTable(const ServiceContext& c, int grade, const std::string& cls,
+                               const std::string& subject = "") {
     static const char* names[] = {"<60", "60-69", "70-79", "80-89", "90-100"};
     long counts[5] = {0, 0, 0, 0, 0};
     const Settings& st = c.settings.get();
+    const bool oneSubject = !subject.empty() && st.find(subject) != nullptr;
     for (const Student& s : c.students.ofClass(grade, cls)) {
         const Score* sc = c.scores.get(s.id);
         if (!sc) continue;
+        if (oneSubject) {
+            const ScoreItem* it = sc->find(subject);
+            if (!it) continue;
+            double v = it->value;
+            if (v < 60) counts[0]++;
+            else if (v < 70) counts[1]++;
+            else if (v < 80) counts[2]++;
+            else if (v < 90) counts[3]++;
+            else counts[4]++;
+            continue;
+        }
         for (const auto& subj : st.subjects) {
             const ScoreItem* it = sc->find(subj.name);
             if (!it) continue;

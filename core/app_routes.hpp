@@ -39,7 +39,7 @@ inline void App::buildRoutes() {
     reg("stats.personal", Level::Student, "个人学情与排名", {"id?"}, [SC](const AuthCtx& w, const Request& r) -> Outcome {
         auto s = SC(); return s.personal(w, r);
     });
-    reg("stats.distribution", Level::Student, "班级分数段分布", {"grade", "class"}, [SC](const AuthCtx& w, const Request& r) -> Outcome {
+    reg("stats.distribution", Level::Student, "班级分数段分布（可按科目）", {"grade", "class", "subject?"}, [SC](const AuthCtx& w, const Request& r) -> Outcome {
         auto s = SC(); return s.distribution(w, r);
     });
 

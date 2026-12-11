@@ -167,7 +167,9 @@ public:
             return failOut(Code::Invalid, "需提供年级与班级", joinQuery(req, {"grade", "class"}));
         Result acc = classAccess(c_, who, grade, cls);
         if (!acc.ok) return failOut(acc.code, acc.msg, joinQuery(req, {"grade", "class"}));
-        return okOut("", distributionTable(c_, grade, cls), joinQuery(req, {"grade", "class"}));
+        std::string subject = req.get("subject");
+        return okOut("", distributionTable(c_, grade, cls, subject),
+                     joinQuery(req, {"grade", "class", "subject"}));
     }
 
 private:

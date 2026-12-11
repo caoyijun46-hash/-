@@ -554,6 +554,16 @@ void caseDistribution() {
     CHECK(cell(d, findRow(d, "80-89"), 1) == "2");
     CHECK(cell(d, findRow(d, "90-100"), 1) == "4");
 
+    // 按单科：2023-1 语文 = 88,72,95,58 → <60=1, 80-89=1, 90-100=1, 其余 0
+    auto d1 = call(app, tea.token, "stats.distribution",
+                   {{"grade", "2023"}, {"class", "1"}, {"subject", "语文"}});
+    CHECK_CODE(d1, sm::Code::OK);
+    CHECK(cell(d1, findRow(d1, "<60"), 1) == "1");
+    CHECK(cell(d1, findRow(d1, "60-69"), 1) == "0");
+    CHECK(cell(d1, findRow(d1, "70-79"), 1) == "1");  // 72
+    CHECK(cell(d1, findRow(d1, "80-89"), 1) == "1");  // 88
+    CHECK(cell(d1, findRow(d1, "90-100"), 1) == "1"); // 95
+
     // 学生无权限看班级分布（classAccess 拒绝学生）
     CHECK_CODE(call(app, stu.token, "stats.distribution",
                     {{"grade", "2023"}, {"class", "1"}}),
