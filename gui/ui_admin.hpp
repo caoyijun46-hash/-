@@ -249,6 +249,25 @@ private:
         if (ImGui::Button("新建账号")) createOpen = true;
         ImGui::SameLine();
         ImGui::Text("已勾选 %d 人", static_cast<int>(rosterChecked.size()));
+        ImGui::SameLine();
+        {
+            const auto& tt = rvRoster.last.data;
+            // 全选只针对非管理员（管理员不可批量删除/停用）
+            bool all = true, any = false;
+            for (size_t r = 1; r < tt.size(); ++r) {
+                if (cellOf(tt, static_cast<int>(r), "level") == "3") continue;
+                any = true;
+                if (!rosterChecked.count(cellOf(tt, static_cast<int>(r), "id"))) { all = false; break; }
+            }
+            if (!any) all = false;
+            if (ImGui::Button(all ? "全不选" : "全选")) {
+                if (all) rosterChecked.clear();
+                else for (size_t r = 1; r < tt.size(); ++r) {
+                    if (cellOf(tt, static_cast<int>(r), "level") == "3") continue;
+                    rosterChecked.insert(cellOf(tt, static_cast<int>(r), "id"));
+                }
+            }
+        }
 
         const auto& t = rvRoster.last.data;
         float rightW = ImGui::GetContentRegionAvail().x * 0.34f;
@@ -269,14 +288,31 @@ private:
                 ImGui::TableSetupColumn(hdr[c], cf, w);
             }
             ImGui::TableHeadersRow();
+            // 勾选列表头：整列全选/全不选（不含管理员）
+            ImGui::TableSetColumnIndex(0);
+            {
+                bool all = true, any = false;
+                for (size_t rr = 1; rr < t.size(); ++rr) {
+                    if (cellOf(t, static_cast<int>(rr), "level") == "3") continue;
+                    any = true;
+                    if (!rosterChecked.count(cellOf(t, static_cast<int>(rr), "id"))) { all = false; break; }
+                }
+                if (!any) all = false;
+                if (ImGui::Checkbox("##all", &all)) {
+                    if (all) for (size_t rr = 1; rr < t.size(); ++rr) {
+                        if (cellOf(t, static_cast<int>(rr), "level") == "3") continue;
+                        rosterChecked.insert(cellOf(t, static_cast<int>(rr), "id"));
+                    }
+                    else rosterChecked.clear();
+                }
+            }
             for (size_t r = 1; r < t.size(); ++r) {
                 std::string id = cellOf(t, static_cast<int>(r), "id");
                 std::string role = cellOf(t, static_cast<int>(r), "level");
                 ImGui::TableNextRow();
                 if (id == selRosterId)
                     ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, IM_COL32(50, 90, 140, 130));
-                ImGui::TableSetColumnIndex(0);
-                bool checked = rosterChecked.count(id) > 0;
+                ImGui::TableSetColumnIndex(0);                bool checked = rosterChecked.count(id) > 0;
                 ImGui::PushID(id.c_str());
                 if (ImGui::Checkbox("##c", &checked)) { if (checked) rosterChecked.insert(id); else rosterChecked.erase(id); }
                 ImGui::PopID();
