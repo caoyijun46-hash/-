@@ -15,13 +15,16 @@ struct AdminPage {
     std::string token;
     ui::Toast& toast;
 
-    ui::ResultView rvUsers, rvSubjects, rvLogs, rvBackups, rvRoster;
-    bool loadedUsers = false, loadedSubjects = false, loadedLogs = false, loadedBackups = false, loadedRoster = false;
+    ui::ResultView rvSubjects, rvLogs, rvBackups, rvRoster;
+    bool loadedSubjects = false, loadedLogs = false, loadedBackups = false, loadedRoster = false;
 
     // 全量数据总表：选中的学号 + 多选集合（批量调班用）
     std::string selRosterId;
     std::set<std::string> rosterChecked;
     ui::Buf rGrade, rClass;        // 详情里改年级/班级
+    ui::Buf rName, rPhone;         // 详情里改姓名/手机
+    int rGender = 0;               // 详情里改性别
+    ui::Buf addClass;              // 教师添加班级
     ui::Buf bGrade, bClass;        // 批量调班目标
 
     bool confirmOpen = false;
@@ -40,12 +43,10 @@ struct AdminPage {
 
     void render() {
         if (ImGui::BeginTabBar("admin_tabs")) {
-            if (ImGui::BeginTabItem("账号", nullptr, ui::debugTabFlag(0))) { tabUsers(); ImGui::EndTabItem(); }
-            if (ImGui::BeginTabItem("数据", nullptr, ui::debugTabFlag(1))) { tabRoster(); ImGui::EndTabItem(); }
-            if (ImGui::BeginTabItem("成绩", nullptr, ui::debugTabFlag(2))) { tabScores(); ImGui::EndTabItem(); }
-            if (ImGui::BeginTabItem("科目", nullptr, ui::debugTabFlag(3))) { tabSubjects(); ImGui::EndTabItem(); }
-            if (ImGui::BeginTabItem("日志", nullptr, ui::debugTabFlag(4))) { tabLogs(); ImGui::EndTabItem(); }
-            if (ImGui::BeginTabItem("备份恢复", nullptr, ui::debugTabFlag(5))) { tabBackup(); ImGui::EndTabItem(); }
+            if (ImGui::BeginTabItem("人员数据", nullptr, ui::debugTabFlag(0))) { tabRoster(); ImGui::EndTabItem(); }
+            if (ImGui::BeginTabItem("科目", nullptr, ui::debugTabFlag(1))) { tabSubjects(); ImGui::EndTabItem(); }
+            if (ImGui::BeginTabItem("日志", nullptr, ui::debugTabFlag(2))) { tabLogs(); ImGui::EndTabItem(); }
+            if (ImGui::BeginTabItem("备份恢复", nullptr, ui::debugTabFlag(3))) { tabBackup(); ImGui::EndTabItem(); }
             ImGui::EndTabBar();
         }
         confirmModal();
@@ -81,98 +82,11 @@ private:
     }
     void refreshAfterWrite(const std::string& action) {
         if (action.rfind("admin.subject", 0) == 0) rvSubjects.set(app.dispatch(token, ui::req("admin.subject.list")));
-        else if (action.rfind("admin.deleteUsers", 0) == 0 || action.rfind("admin.setEnabled", 0) == 0)
-            rvUsers.set(app.dispatch(token, ui::req("admin.listUsers")));
+        else if (action.rfind("admin.deleteUsers", 0) == 0 || action.rfind("admin.setEnabled", 0) == 0 ||
+                 action.rfind("admin.resetPassword", 0) == 0)
+            rvRoster.set(app.dispatch(token, ui::req("admin.roster")));
         else if (action.rfind("admin.backup", 0) == 0) rvBackups.set(app.dispatch(token, ui::req("admin.backupList")));
         else if (action == "admin.logs.clear") rvLogs.set(app.dispatch(token, ui::req("admin.logs.query")));
-    }
-
-    // ---------------- 账号 ----------------
-    void tabUsers() {
-        ui::pageHeader("账号管理", "");
-        static ui::Buf kw;
-        static int levelFilter = 0;
-        if (!loadedUsers) { loadedUsers = true; rvUsers.set(app.dispatch(token, ui::req("admin.listUsers"))); }
-        ImGui::TextUnformatted("检索"); ImGui::SameLine(70); ImGui::SetNextItemWidth(200);
-        ImGui::InputTextWithHint("##kw", "学号/工号或姓名", kw.data, sizeof(kw.data));
-        ImGui::SameLine(); ImGui::SetNextItemWidth(110);
-        const char* lvlLabel = levelFilter == 0 ? "全部角色" : (levelFilter == 1 ? "学生" : (levelFilter == 2 ? "教师" : "管理员"));
-        if (ImGui::BeginCombo("##lvl", lvlLabel)) {
-            if (ImGui::Selectable("全部角色", levelFilter == 0)) levelFilter = 0;
-            if (ImGui::Selectable("学生", levelFilter == 1)) levelFilter = 1;
-            if (ImGui::Selectable("教师", levelFilter == 2)) levelFilter = 2;
-            if (ImGui::Selectable("管理员", levelFilter == 3)) levelFilter = 3;
-            ImGui::EndCombo();
-        }
-        ImGui::SameLine();
-        if (ImGui::Button("查询")) {
-            sm::Request r = ui::req("admin.listUsers");
-            if (!kw.empty()) r.params["keyword"] = kw.str();
-            if (levelFilter) r.params["level"] = std::to_string(levelFilter);
-            rvUsers.set(app.dispatch(token, r));
-        }
-        ImGui::SameLine();
-        if (ImGui::Button("新建账号")) createOpen = true;
-
-        // 左=列表（整高、可滚动），右=操作区（始终可见，不随行数增减被挤出屏幕）
-        static ui::Buf tid;
-        float opsW = ImGui::GetContentRegionAvail().x * 0.30f;
-        if (opsW < 260.0f) opsW = 260.0f;
-        ImGui::BeginChild("##usersMain", ImVec2(-opsW - 8.0f, 0), false);
-        rvUsers.render("users_tbl", 1e6f);
-        ImGui::EndChild();
-        ImGui::SameLine();
-        ImGui::BeginChild("##usersOps", ImVec2(0, 0), true);
-        ui::sectionLabel("对账号操作");
-        ui::formInput("目标学号", tid);
-        ImGui::Spacing();
-        if (ImGui::Button("重置密码", ImVec2(-1, 0))) {
-            if (tid.empty()) toast.push("请先输入学号", true);
-            else {
-                sm::Request r = ui::req("admin.resetPassword");
-                r.params["count"] = "1"; r.params["r0.id"] = tid.str();
-                askConfirm("将把 " + tid.str() + " 的密码重置为 123456，确定？", r);
-            }
-        }
-        if (ImGui::Button("停用", ImVec2(-1, 0))) {
-            if (tid.empty()) toast.push("请先输入学号", true);
-            else {
-                sm::Request r = ui::req("admin.setEnabled");
-                r.params["count"] = "1"; r.params["r0.id"] = tid.str(); r.params["r0.enabled"] = "0";
-                askConfirm("停用后 " + tid.str() + " 将无法登录，确定？", r);
-            }
-        }
-        if (ImGui::Button("启用", ImVec2(-1, 0))) {
-            if (tid.empty()) { toast.push("请先输入学号", true); }
-            else {
-                sm::Request r = ui::req("admin.setEnabled");
-                r.params["count"] = "1"; r.params["r0.id"] = tid.str(); r.params["r0.enabled"] = "1";
-                sm::Result res = app.dispatch(token, r);
-                toast.fromResult(res);
-                if (res.ok) rvUsers.set(app.dispatch(token, ui::req("admin.listUsers")));
-            }
-        }
-        ImGui::Spacing();
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.55f, 0.18f, 0.18f, 1));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.70f, 0.24f, 0.24f, 1));
-        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.45f, 0.12f, 0.12f, 1));
-        bool delClicked = ImGui::Button("删除账号", ImVec2(-1, 0));
-        ImGui::PopStyleColor(3);
-        if (delClicked) {
-            if (tid.empty()) toast.push("请先输入学号", true);
-            else {
-                sm::Request r = ui::req("admin.deleteUsers");
-                r.params["count"] = "1"; r.params["r0.id"] = tid.str();
-                askConfirm("将删除 " + tid.str() + " 及其全部数据（含成绩），不可撤销，确定？", r);
-            }
-        }
-        ImGui::Spacing();
-        if (ImGui::Button("全部重置密码", ImVec2(-1, 0))) {
-            sm::Request r = ui::req("admin.resetPassword");
-            r.params["id"] = "*";
-            askConfirm("将把全部学生/教师账号密码重置为 123456（不含管理员），确定？", r);
-        }
-        ImGui::EndChild();
     }
 
     void createModal() {
@@ -226,7 +140,7 @@ private:
                     std::string pwd = cPwd.empty() ? "123456" : cPwd.str();
                     toast.push("已创建 " + cId.str() + "，初始密码 " + pwd, false);
                     cId.set(""); cName.set(""); cPhone.set(""); cGrade.set(""); cClass.set(""); cClasses.set(""); cPwd.set("");
-                    rvUsers.set(app.dispatch(token, ui::req("admin.listUsers")));
+                    rvRoster.set(app.dispatch(token, ui::req("admin.roster")));
                     ImGui::CloseCurrentPopup();
                 } else toast.push(res.msg, true);
             } else {
@@ -297,7 +211,7 @@ private:
         if (res.ok) {
             toast.push("已批量创建 " + std::to_string(rows.size()) + " 个账号（初始密码 123456）", false);
             cBatch.set("");
-            rvUsers.set(app.dispatch(token, ui::req("admin.listUsers")));
+            rvRoster.set(app.dispatch(token, ui::req("admin.roster")));
             ImGui::CloseCurrentPopup();
         } else {
             // 后端返回逐行错误表：把详情拼到弹窗内提示
@@ -332,9 +246,11 @@ private:
     }
 
     void tabRoster() {
-        ui::pageHeader("数据", "");
+        ui::pageHeader("人员数据", "");
         if (!loadedRoster) { loadedRoster = true; rvRoster.set(app.dispatch(token, ui::req("admin.roster"))); }
         if (ImGui::Button("刷新")) rvRoster.set(app.dispatch(token, ui::req("admin.roster")));
+        ImGui::SameLine();
+        if (ImGui::Button("新建账号")) createOpen = true;
         ImGui::SameLine();
         ImGui::Text("已勾选 %d 人", static_cast<int>(rosterChecked.size()));
 
@@ -398,10 +314,14 @@ private:
 
     void selectRosterRow(const std::string& id) {
         selRosterId = id;
+        addClass.set("");
         const auto& t = rvRoster.last.data;
         int row = -1;
         for (size_t r = 1; r < t.size(); ++r) if (cellOf(t, static_cast<int>(r), "id") == id) { row = static_cast<int>(r); break; }
         if (row < 0) return;
+        rName.set(cellOf(t, row, "name") == "-" ? "" : cellOf(t, row, "name"));
+        rPhone.set(cellOf(t, row, "phone") == "-" ? "" : cellOf(t, row, "phone"));
+        rGender = (cellOf(t, row, "gender") == "女") ? 1 : 0;
         rGrade.set(cellOf(t, row, "grade") == "-" ? "" : cellOf(t, row, "grade"));
         rClass.set(cellOf(t, row, "class") == "-" ? "" : cellOf(t, row, "class"));
     }
@@ -414,13 +334,26 @@ private:
         std::string role = cellOf(t, row, "level");
         ImGui::Text("%s  %s", selRosterId.c_str(), roleCn(role));
         ImGui::Separator();
-        ImGui::Text("姓名 %s", cellOf(t, row, "name").c_str());
-        ImGui::Text("性别 %s", cellOf(t, row, "gender").c_str());
-        ImGui::Text("手机 %s", cellOf(t, row, "phone").c_str());
+
+        if (role == "3") {
+            ImGui::TextUnformatted("管理员账号无个人信息");
+            ImGui::Spacing();
+            if (ImGui::Button("← 返回")) selRosterId.clear();
+            return;
+        }
+
+        // 公共资料：姓名/性别/手机
+        ui::formInput("姓名", rName, "");
+        ui::formCombo("性别", &rGender, {"男", "女"});
+        ui::formInput("手机号", rPhone, "11 位数字");
+        ImGui::Spacing();
+        if (ImGui::Button("保存资料")) { saveRosterPerson(); }
+
+        ImGui::Separator();
         if (role == "1") {
+            // 学生：年级/班级 + 各科成绩（可增/删科目）
             ui::formInput("年级", rGrade, "如 2023");
             ui::formInput("班级", rClass, "如 1");
-            ImGui::Spacing();
             if (ImGui::Button("保存班级")) {
                 if (rGrade.empty() || rClass.empty()) toast.push("年级与班级需同时填写", true);
                 else {
@@ -431,16 +364,105 @@ private:
                 }
             }
             ImGui::Separator();
-            ImGui::TextUnformatted("各科成绩（双击/编辑后回车保存）");
             rosterScores();
         } else if (role == "2") {
-            ImGui::Text("所带班级：%s", cellOf(t, row, "classes").c_str());
-            ImGui::TextUnformatted("（教师班级编辑请用语言助手或逐个编辑）");
-        } else {
-            ImGui::TextUnformatted("管理员账号无个人信息");
+            // 教师：所带班级可增删
+            teacherClasses();
         }
+
+        ImGui::Separator();
+        accountOps();
         ImGui::Spacing();
-        if (ImGui::Button("← 返回批量操作")) { selRosterId.clear(); }
+        if (ImGui::Button("← 返回")) { selRosterId.clear(); }
+    }
+
+    // 保存姓名/性别/手机（学生或教师）
+    void saveRosterPerson() {
+        sm::Request r = ui::req("admin.editPerson");
+        r.params["id"] = selRosterId;
+        if (!rName.empty()) r.params["name"] = rName.str();
+        r.params["gender"] = (rGender == 0) ? "男" : "女";
+        if (!rPhone.empty()) r.params["phone"] = rPhone.str();
+        sm::Result res = app.dispatch(token, r);
+        toast.fromResult(res);
+        if (res.ok) rvRoster.set(app.dispatch(token, ui::req("admin.roster")));
+    }
+
+    // 教师所带班级：逐条显示，可删除；“添加班级”输入 年级:班级
+    void teacherClasses() {
+        const auto& t = rvRoster.last.data;
+        int row = -1;
+        for (size_t r = 1; r < t.size(); ++r) if (cellOf(t, static_cast<int>(r), "id") == selRosterId) { row = static_cast<int>(r); break; }
+        std::string spec = row >= 0 ? cellOf(t, row, "classes") : "";
+        // 解析成列表
+        std::vector<std::string> cls;
+        { std::string cur; for (char ch : spec) { if (ch == ';') { if (!cur.empty()) cls.push_back(cur); cur.clear(); } else cur.push_back(ch); } if (!cur.empty()) cls.push_back(cur); }
+        ImGui::TextUnformatted("所带班级");
+        int removeIdx = -1;
+        for (int i = 0; i < static_cast<int>(cls.size()); ++i) {
+            ImGui::PushID(i);
+            ImGui::TextUnformatted(cls[i].c_str());
+            ImGui::SameLine();
+            if (ui::dangerButton("移除")) removeIdx = i;
+            ImGui::PopID();
+        }
+        if (removeIdx >= 0) {
+            std::vector<std::string> next;
+            for (int i = 0; i < static_cast<int>(cls.size()); ++i) if (i != removeIdx) next.push_back(cls[i]);
+            commitTeacherClasses(next);
+        }
+        ui::formInput("添加班级", addClass, "如 2024:2");
+        if (ImGui::Button("添加") && !addClass.empty()) {
+            bool dup = false;
+            for (auto& c : cls) if (c == addClass.str()) dup = true;
+            if (dup) toast.push("该班级已存在", true);
+            else { cls.push_back(addClass.str()); commitTeacherClasses(cls); addClass.set(""); }
+        }
+    }
+
+    void commitTeacherClasses(const std::vector<std::string>& cls) {
+        std::string spec;
+        for (size_t i = 0; i < cls.size(); ++i) { if (i) spec += ";"; spec += cls[i]; }
+        sm::Request r = ui::req("admin.editPerson");
+        r.params["id"] = selRosterId;
+        r.params["classes"] = spec;  // 空串表示清空，后端 editPerson 会 clear 再 parse
+        sm::Result res = app.dispatch(token, r);
+        toast.fromResult(res);
+        if (res.ok) rvRoster.set(app.dispatch(token, ui::req("admin.roster")));
+    }
+
+    // 账号操作：重置密码/停用/启用/删除（当前选中的人）
+    void accountOps() {
+        const auto& t = rvRoster.last.data;
+        int row = -1;
+        for (size_t r = 1; r < t.size(); ++r) if (cellOf(t, static_cast<int>(r), "id") == selRosterId) { row = static_cast<int>(r); break; }
+        std::string role = row >= 0 ? cellOf(t, row, "level") : "";
+        if (role == "3") return;  // 管理员不可操作
+        ImGui::TextUnformatted("账号操作");
+        if (ImGui::Button("重置密码")) {
+            sm::Request r = ui::req("admin.resetPassword");
+            r.params["count"] = "1"; r.params["r0.id"] = selRosterId;
+            askConfirm("将把 " + selRosterId + " 的密码重置为 123456，确定？", r);
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("停用")) {
+            sm::Request r = ui::req("admin.setEnabled");
+            r.params["count"] = "1"; r.params["r0.id"] = selRosterId; r.params["r0.enabled"] = "0";
+            askConfirm("停用后 " + selRosterId + " 将无法登录，确定？", r);
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("启用")) {
+            sm::Request r = ui::req("admin.setEnabled");
+            r.params["count"] = "1"; r.params["r0.id"] = selRosterId; r.params["r0.enabled"] = "1";
+            sm::Result res = app.dispatch(token, r); toast.fromResult(res);
+            if (res.ok) rvRoster.set(app.dispatch(token, ui::req("admin.roster")));
+        }
+        ImGui::SameLine();
+        if (ui::dangerButton("删除账号")) {
+            sm::Request r = ui::req("admin.deleteUsers");
+            r.params["count"] = "1"; r.params["r0.id"] = selRosterId;
+            askConfirm("将删除 " + selRosterId + " 及其全部数据（含成绩），不可撤销，确定？", r);
+        }
     }
 
     void rosterScores() {
@@ -463,20 +485,33 @@ private:
                 edits.push_back({k, v, v, has});
             }
         }
-        for (auto& e : edits) {
+        ImGui::TextUnformatted("各科成绩");
+        int delIdx = -1;
+        for (int i = 0; i < static_cast<int>(edits.size()); ++i) {
+            auto& e = edits[i];
             ImGui::PushID(e.subj.c_str());
             if (!e.recorded) {
                 ImGui::BeginDisabled();
                 float dummy = 0.f;
-                ImGui::SetNextItemWidth(120);
+                ImGui::SetNextItemWidth(90);
                 ImGui::InputFloat("##v", &dummy, 0, 0, "未录入");
                 ImGui::EndDisabled();
             } else {
-                ImGui::SetNextItemWidth(120);
+                ImGui::SetNextItemWidth(90);
                 ImGui::InputFloat("##v", &e.cur, 0, 0, "%.0f");
             }
             ImGui::SameLine(); ImGui::TextUnformatted(e.subj.c_str());
+            if (e.recorded) {
+                ImGui::SameLine();
+                if (ui::dangerButton("删除该科")) delIdx = i;
+            }
             ImGui::PopID();
+        }
+        if (delIdx >= 0) {
+            sm::Request d = ui::req("admin.delScore");
+            d.params["id"] = selRosterId; d.params["subject"] = edits[delIdx].subj;
+            sm::Result res = app.dispatch(token, d); toast.fromResult(res);
+            if (res.ok) { rvRoster.set(app.dispatch(token, ui::req("admin.roster"))); editFor.clear(); }
         }
         if (ImGui::Button("保存成绩")) {
             sm::Request w = ui::req("admin.setScoreSheet"); w.params["id"] = selRosterId;
@@ -486,6 +521,24 @@ private:
             if (n == 0) { toast.push("没有改动", true); return; }
             sm::Result res = app.dispatch(token, w); toast.fromResult(res);
             if (res.ok) { rvRoster.set(app.dispatch(token, ui::req("admin.roster"))); editFor.clear(); }
+        }
+        // 新增科目成绩（给未录入的科目补录）：下拉选未录科目 + 分数
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(120);
+        static ui::Buf newSubj, newVal;
+        if (ImGui::BeginCombo("##addSubj", newSubj.empty() ? "补录科目" : newSubj.str().c_str())) {
+            for (auto& e : edits)
+                if (!e.recorded && ImGui::Selectable(e.subj.c_str())) newSubj.set(e.subj);
+            ImGui::EndCombo();
+        }
+        ImGui::SameLine(); ImGui::SetNextItemWidth(80);
+        ImGui::InputTextWithHint("##addVal", "分数", newVal.data, sizeof(newVal.data));
+        ImGui::SameLine();
+        if (ImGui::Button("补录") && !newSubj.empty() && !newVal.empty()) {
+            sm::Request w = ui::req("admin.setScore");
+            w.params["id"] = selRosterId; w.params["subject"] = newSubj.str(); w.params["value"] = newVal.str();
+            sm::Result res = app.dispatch(token, w); toast.fromResult(res);
+            if (res.ok) { rvRoster.set(app.dispatch(token, ui::req("admin.roster"))); editFor.clear(); newSubj.set(""); newVal.set(""); }
         }
     }
 
@@ -515,28 +568,6 @@ private:
         sm::Result res = app.dispatch(token, r);
         toast.fromResult(res);
         if (res.ok) { rvRoster.set(app.dispatch(token, ui::req("admin.roster"))); rosterChecked.clear(); }
-    }
-
-    // ---------------- 成绩 ----------------
-    void tabScores() {
-        ui::pageHeader("成绩管理", "");
-        static ui::Buf id, subj, val;
-        static ui::ResultView rv;
-        ui::formInput("学号", id, "如 S001");
-        ui::formInput("科目", subj, "如 语文");
-        ui::formInput("分数", val, "0-100");
-        if (ImGui::Button("录入/修改")) {
-            sm::Request r = ui::req("admin.setScore");
-            r.params["id"] = id.str(); r.params["subject"] = subj.str(); r.params["value"] = val.str();
-            sm::Result res = app.dispatch(token, r); toast.fromResult(res); rv.set(res);
-        }
-        ImGui::SameLine();
-        if (ui::dangerButton("删除该科")) {
-            sm::Request r = ui::req("admin.delScore");
-            r.params["id"] = id.str(); r.params["subject"] = subj.str();
-            askConfirm("删除 " + id.str() + " 的 " + subj.str() + " 成绩？", r);
-        }
-        rv.render("admin_score_tbl", 360.0f);
     }
 
     // ---------------- 科目 ----------------
