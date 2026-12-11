@@ -312,10 +312,13 @@ private:
                 ImGui::TableNextRow();
                 if (id == selRosterId)
                     ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, IM_COL32(50, 90, 140, 130));
-                ImGui::TableSetColumnIndex(0);                bool checked = rosterChecked.count(id) > 0;
-                ImGui::PushID(id.c_str());
-                if (ImGui::Checkbox("##c", &checked)) { if (checked) rosterChecked.insert(id); else rosterChecked.erase(id); }
-                ImGui::PopID();
+                ImGui::TableSetColumnIndex(0);
+                if (role != "3") {  // 管理员不可勾选
+                    bool checked = rosterChecked.count(id) > 0;
+                    ImGui::PushID(id.c_str());
+                    if (ImGui::Checkbox("##c", &checked)) { if (checked) rosterChecked.insert(id); else rosterChecked.erase(id); }
+                    ImGui::PopID();
+                }
                 ImGui::TableSetColumnIndex(1);
                 if (ImGui::Selectable(id.c_str(), id == selRosterId)) selectRosterRow(id);
                 ImGui::TableSetColumnIndex(2); ImGui::TextUnformatted(roleCn(role));
