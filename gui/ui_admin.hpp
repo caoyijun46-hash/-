@@ -682,9 +682,7 @@ private:
         };
         if (!loadedLogs) { loadedLogs = true; queryLogs(); }
         ImGui::TextUnformatted("关键词"); ImGui::SameLine(70); ImGui::SetNextItemWidth(220);
-        ImGui::InputTextWithHint("##kw", "动作或详情", kw.data, sizeof(kw.data));
-        ImGui::SameLine();
-        if (ImGui::Button("查询")) queryLogs();
+        ImGui::InputTextWithHint("##kw", "操作名或详情内容", kw.data, sizeof(kw.data));
         ImGui::SameLine();
         ImGui::SetNextItemWidth(150);
         if (ImGui::BeginCombo("##limit", ("最近 " + std::to_string(logLimit) + " 条").c_str())) {
@@ -695,6 +693,35 @@ private:
             ImGui::EndCombo();
         }
         ImGui::SameLine();
+        if (ImGui::Button("查询")) queryLogs();
+        ImGui::SameLine();
+        if (ImGui::Button("操作名")) ImGui::OpenPopup("##actionsPopup");
+        if (ImGui::BeginPopup("##actionsPopup")) {
+            static const std::pair<const char*, const char*> acts[] = {
+                {"登录", "auth.login"}, {"查看登录记录", "session.loginRecords"},
+                {"修改密码", "session.changePassword"}, {"查看个人信息", "person.info"},
+                {"查看成绩", "score.view"}, {"查看学业统计", "stats.personal"},
+                {"查看成绩分布", "stats.distribution"}, {"导出个人成绩", "student.export"},
+                {"查看学生列表", "teacher.students"}, {"编辑学生信息", "teacher.editStudent"},
+                {"录入/修改成绩", "teacher.setScore"}, {"删除成绩", "teacher.delScore"},
+                {"生成排名", "teacher.ranking"}, {"班级统计", "teacher.stats"},
+                {"导出班级数据", "teacher.export"}, {"导入成绩", "teacher.import"},
+                {"查看账号列表", "admin.listUsers"}, {"创建账号", "admin.createUsers"},
+                {"删除账号", "admin.deleteUsers"}, {"启用/停用账号", "admin.setEnabled"},
+                {"重置密码", "admin.resetPassword"}, {"编辑人员信息", "admin.editPerson"},
+                {"修改成绩", "admin.setScore"}, {"删除成绩", "admin.delScore"},
+                {"批量修改成绩", "admin.setScoreSheet"}, {"查看人员数据", "admin.roster"},
+                {"批量编辑人员", "admin.batchEditPerson"}, {"新增科目", "admin.subject.add"},
+                {"修改科目", "admin.subject.edit"}, {"删除科目", "admin.subject.del"},
+                {"查看科目", "admin.subject.list"}, {"查询日志", "admin.logs.query"},
+                {"导出日志", "admin.logs.export"}, {"清空日志", "admin.logs.clear"},
+                {"备份数据", "admin.backup"}, {"查看备份", "admin.backupList"},
+                {"恢复备份", "admin.restore"},
+            };
+            for (const auto& a : acts)
+                if (ImGui::Selectable(a.first)) { kw.set(a.second); queryLogs(); }
+            ImGui::EndPopup();
+        }
         if (ImGui::Button("导出")) {
             sm::Result res = app.dispatch(token, ui::req("admin.logs.export"));
             if (res.ok && res.data.size() > 1 && !res.data[1].empty()) {

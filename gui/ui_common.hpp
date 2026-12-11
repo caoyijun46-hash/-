@@ -309,6 +309,8 @@ inline std::string actionCn(const std::string& action) {
         {"admin.logs.query", "查询日志"}, {"admin.logs.export", "导出日志"},
         {"admin.logs.clear", "清空日志"}, {"admin.backup", "备份数据"},
         {"admin.backupList", "查看备份"}, {"admin.restore", "恢复备份"},
+        {"admin.roster", "查看人员数据"}, {"admin.batchEditPerson", "批量编辑人员"},
+        {"admin.studentScores", "查看学生成绩"},
     };
     auto it = m.find(action);
     return it == m.end() ? action : it->second;
