@@ -114,9 +114,7 @@ private:
             }
             ui::formInput("初始密码", cPwd, "留空则使用 123456");
         } else {
-            ImGui::TextUnformatted("每行一个账号，学生 6 段、教师 5 段，字段以 | 分隔，学号以 S/T 开头自动识别角色：");
-            ImGui::TextUnformatted("  学生： 学号|姓名|性别|手机号|年级|班级");
-            ImGui::TextUnformatted("  教师： 工号|姓名|性别|手机号|所带班级(2023:1;2023:2)");
+            ImGui::TextUnformatted("学生：学号|姓名|性别|手机号|年级|班级    教师：工号|姓名|性别|手机号|所带班级");
             ImGui::InputTextMultiline("##batch", cBatch.data, sizeof(cBatch.data), ImVec2(ImGui::GetFontSize() * 34.0f, ImGui::GetFontSize() * 10.0f),
                                       0, nullptr, nullptr);
             if (!cBatchErr.empty()) ImGui::TextColored(ImVec4(1, 0.45f, 0.45f, 1), "%s", cBatchErr.c_str());
@@ -246,7 +244,6 @@ private:
     }
 
     void tabRoster() {
-        ui::pageHeader("人员数据", "");
         if (!loadedRoster) { loadedRoster = true; rvRoster.set(app.dispatch(token, ui::req("admin.roster"))); }
         if (ImGui::Button("刷新")) rvRoster.set(app.dispatch(token, ui::req("admin.roster")));
         ImGui::SameLine();
@@ -305,8 +302,6 @@ private:
         if (!selRosterId.empty()) {
             rosterDetail();
         } else {
-            ImGui::TextUnformatted("勾选多人可批量调班，或点学号查看/编辑详情");
-            ImGui::Separator();
             rosterBatch();
         }
         ImGui::EndChild();
@@ -543,7 +538,6 @@ private:
     }
 
     void rosterBatch() {
-        ImGui::TextUnformatted("批量调班（作用于已勾选的学生）");
         ui::formInput("目标年级", bGrade, "如 2024");
         ui::formInput("目标班级", bClass, "如 2");
         bool hasSel = !rosterChecked.empty();
@@ -551,7 +545,6 @@ private:
         std::string btn = "应用给勾选的 " + std::to_string(rosterChecked.size()) + " 人";
         if (ImGui::Button(btn.c_str())) doBatchClassChange();
         ImGui::EndDisabled();
-        if (!hasSel) ImGui::TextUnformatted("（先在左侧勾选学生）");
     }
 
     void doBatchClassChange() {
@@ -612,7 +605,6 @@ private:
 
     // ---------------- 日志 ----------------
     void tabLogs() {
-        ui::pageHeader("操作日志", "");
         static ui::Buf kw;
         if (!loadedLogs) { loadedLogs = true; rvLogs.set(app.dispatch(token, ui::req("admin.logs.query"))); }
         ImGui::TextUnformatted("关键词"); ImGui::SameLine(70); ImGui::SetNextItemWidth(220);
@@ -642,7 +634,6 @@ private:
 
     // ---------------- 备份 ----------------
     void tabBackup() {
-        ui::pageHeader("备份恢复", "");
         if (!loadedBackups) { loadedBackups = true; rvBackups.set(app.dispatch(token, ui::req("admin.backupList"))); }
         if (ImGui::Button("立即备份")) {
             sm::Result res = app.dispatch(token, ui::req("admin.backup"));
