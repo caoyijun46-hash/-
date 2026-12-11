@@ -48,9 +48,17 @@ struct AssistantPanel {
         ImGui::Separator();
         ImGui::BeginChild("##hist", ImVec2(0, ImGui::GetContentRegionAvail().y - 90.0f), true);
         for (const auto& h : assistant.history()) {
-            if (h.role == "tool") { ImGui::TextDisabled("[工具] %s", h.text.c_str()); continue; }
+            if (h.role == "tool") {
+                // 工具回显可能很长，自动折行，避免被右侧裁断
+                ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+                ImGui::TextWrapped("[工具] %s", h.text.c_str());
+                ImGui::PopStyleColor();
+                continue;
+            }
             ImVec4 col = h.role == "user" ? ImVec4(0.5f, 0.8f, 1, 1) : ImVec4(0.9f, 0.9f, 0.9f, 1);
-            ImGui::TextColored(col, "[%s] %s", h.role == "user" ? "我" : "助手", h.text.c_str());
+            ImGui::PushStyleColor(ImGuiCol_Text, col);
+            ImGui::TextWrapped("[%s] %s", h.role == "user" ? "我" : "助手", h.text.c_str());
+            ImGui::PopStyleColor();
         }
         if (busy) ImGui::TextColored(ImVec4(1, 0.8f, 0.3f, 1), "助手正在思考…（可稍候，界面不会卡住）");
         ImGui::EndChild();
