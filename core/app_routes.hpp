@@ -101,6 +101,9 @@ inline void App::buildRoutes() {
     });
 
     // ---- 管理员：成绩 ----
+    reg("admin.studentScores", Level::Admin, "列出某学生全部科目及分数（未录为空，供补录）", {"id"}, [A](const AuthCtx& w, const Request& r) -> Outcome {
+        auto s = A(); return s.studentScores(w, r);
+    });
     reg("admin.setScore", Level::Admin, "修改任意学生成绩", {"id", "subject", "value"}, [A](const AuthCtx& w, const Request& r) -> Outcome {
         auto s = A(); return s.setScore(w, r);
     });
@@ -135,7 +138,7 @@ inline void App::buildRoutes() {
     });
 
     // ---- 管理员：日志 ----
-    reg("admin.logs.query", Level::Admin, "检索日志", {"actorId?", "funcName?", "from?", "to?", "result?", "keyword?"}, [A](const AuthCtx& w, const Request& r) -> Outcome {
+    reg("admin.logs.query", Level::Admin, "检索日志（最近 N 条）", {"actorId?", "funcName?", "from?", "to?", "result?", "keyword?", "limit?"}, [A](const AuthCtx& w, const Request& r) -> Outcome {
         auto s = A(); return s.logsQuery(w, r);
     });
     reg("admin.logs.export", Level::Admin, "导出日志", {}, [A](const AuthCtx& w, const Request& r) -> Outcome {

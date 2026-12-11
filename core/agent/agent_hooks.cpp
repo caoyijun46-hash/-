@@ -52,6 +52,8 @@ static std::string paramExtra(const std::string& name) {
         return ",\"description\":\"scores=成绩单,ranking=排名表,info=学生信息,stats=统计报表\"";
     if (name == "course" || name == "subject")
         return ",\"description\":\"科目名，须与系统已有科目完全一致，如 语文\"";
+    if (name == "limit")
+        return ",\"description\":\"只取最近多少条日志（默认 2000，上限 10000）\"";
     return "";
 }
 

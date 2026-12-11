@@ -561,8 +561,13 @@ public:
     }
 
     // ---------- 日志 ----------
+    // limit：只取最近的 N 条（默认 2000，上限 10000），避免日志文件过大时整读卡顿。
     Outcome logsQuery(const AuthCtx&, const Request& req) {
-        auto logs = c_.logs.loadAll();
+        int limit = 2000;
+        if (req.has("limit") && !util::parseInt(req.get("limit"), limit)) limit = 2000;
+        if (limit <= 0) limit = 2000;
+        if (limit > 10000) limit = 10000;
+        auto logs = c_.logs.loadTail(limit);
         std::string actor = req.get("actorId");
         std::string func = req.get("funcName");
         std::string from = req.get("from");
@@ -583,6 +588,21 @@ public:
             addRow(t, {e.time, e.actorId, levelName(e.level), e.funcName, e.ok ? "OK" : "FAIL", e.detail});
         }
         return okOut("", std::move(t), joinQuery(req, {"actorId", "funcName", "from", "to", "result", "keyword"}));
+    }
+
+    // 管理员补录用：列出某学生全部科目及已录分数（未录为空），按 Settings 科目顺序。
+    Outcome studentScores(const AuthCtx&, const Request& req) {
+        std::string target = req.get("id");
+        if (target.empty()) return failOut(Code::Invalid, "缺少学号", "");
+        if (!c_.students.exists(target)) return failOut(Code::NotFound, "学生不存在", "id=" + target);
+        const Settings& st = c_.settings.get();
+        const Score* sc = c_.scores.get(target);
+        Table t = makeTable({"科目", "分数"});
+        for (const auto& s : st.subjects) {
+            const ScoreItem* it = sc ? sc->find(s.name) : nullptr;
+            addRow(t, {s.name, it ? util::formatNumber(it->value, 2) : ""});
+        }
+        return okOut("", std::move(t), "target=" + target);
     }
 
     Outcome logsExport(const AuthCtx&, const Request& req) {

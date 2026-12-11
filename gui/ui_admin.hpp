@@ -82,11 +82,11 @@ private:
     void refreshAfterWrite(const std::string& action) {
         if (action.rfind("admin.subject", 0) == 0) rvSubjects.set(app.dispatch(token, ui::req("admin.subject.list")));
         else if (action.rfind("admin.deleteUsers", 0) == 0 || action.rfind("admin.setEnabled", 0) == 0 ||
-                 action.rfind("admin.resetPassword", 0) == 0)
+                 action.rfind("admin.resetPassword", 0) == 0 || action.rfind("admin.setScore", 0) == 0 ||
+                 action.rfind("admin.delScore", 0) == 0 || action.rfind("admin.editPerson", 0) == 0)
             rvRoster.set(app.dispatch(token, ui::req("admin.roster")));
         else if (action.rfind("admin.backup", 0) == 0) rvBackups.set(app.dispatch(token, ui::req("admin.backupList")));
-        else if (action == "admin.logs.clear") rvLogs.set(app.dispatch(token, ui::req("admin.logs.query")));
-    }
+        else if (action == "admin.logs.clear") rvLogs.set(app.dispatch(token, ui::req("admin.logs.query")));    }
 
     void createModal() {
         if (createOpen) { ImGui::OpenPopup("新建账号"); createOpen = false; }
@@ -277,12 +277,12 @@ private:
         ImGui::BeginChild("##rosterTbl", ImVec2(-rightW - 8.0f, 0), false);
         if (t.size() <= 1) {
             ImGui::TextUnformatted("暂无数据");
-        } else if (ImGui::BeginTable("roster", 10,
+        } else if (ImGui::BeginTable("roster", 11,
                                      ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg |
                                          ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit,
                                      ImVec2(0, ImGui::GetContentRegionAvail().y))) {
-            const char* hdr[] = {"选", "学号", "角色", "姓名", "年级", "班级", "所带班级", "总分", "平均", "绩点"};
-            for (int c = 0; c < 10; ++c) {
+            const char* hdr[] = {"选", "学号", "角色", "状态", "姓名", "年级", "班级", "所带班级", "总分", "平均", "绩点"};
+            for (int c = 0; c < 11; ++c) {
                 ImGuiTableColumnFlags cf = (c == 0) ? ImGuiTableColumnFlags_WidthFixed : 0;
                 float w = (c == 0) ? (ImGui::GetFrameHeight() + 14.0f) : 0.0f;
                 ImGui::TableSetupColumn(hdr[c], cf, w);
@@ -309,6 +309,7 @@ private:
             for (size_t r = 1; r < t.size(); ++r) {
                 std::string id = cellOf(t, static_cast<int>(r), "id");
                 std::string role = cellOf(t, static_cast<int>(r), "level");
+                std::string enabled = cellOf(t, static_cast<int>(r), "enabled");
                 ImGui::TableNextRow();
                 if (id == selRosterId)
                     ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, IM_COL32(50, 90, 140, 130));
@@ -322,13 +323,17 @@ private:
                 ImGui::TableSetColumnIndex(1);
                 if (ImGui::Selectable(id.c_str(), id == selRosterId)) selectRosterRow(id);
                 ImGui::TableSetColumnIndex(2); ImGui::TextUnformatted(roleCn(role));
-                ImGui::TableSetColumnIndex(3); ImGui::TextUnformatted(cellOf(t, static_cast<int>(r), "name").c_str());
-                ImGui::TableSetColumnIndex(4); ImGui::TextUnformatted(cellOf(t, static_cast<int>(r), "grade").c_str());
-                ImGui::TableSetColumnIndex(5); ImGui::TextUnformatted(cellOf(t, static_cast<int>(r), "class").c_str());
-                ImGui::TableSetColumnIndex(6); ImGui::TextUnformatted(cellOf(t, static_cast<int>(r), "classes").c_str());
-                ImGui::TableSetColumnIndex(7); ImGui::TextUnformatted(cellOf(t, static_cast<int>(r), "总分").c_str());
-                ImGui::TableSetColumnIndex(8); ImGui::TextUnformatted(cellOf(t, static_cast<int>(r), "平均").c_str());
-                ImGui::TableSetColumnIndex(9); ImGui::TextUnformatted(cellOf(t, static_cast<int>(r), "绩点").c_str());
+                ImGui::TableSetColumnIndex(3);
+                if (role == "3") ImGui::TextUnformatted("-");
+                else if (enabled == "0") ImGui::TextColored(ImVec4(0.95f, 0.45f, 0.45f, 1), "停用");
+                else ImGui::TextUnformatted("启用");
+                ImGui::TableSetColumnIndex(4); ImGui::TextUnformatted(cellOf(t, static_cast<int>(r), "name").c_str());
+                ImGui::TableSetColumnIndex(5); ImGui::TextUnformatted(cellOf(t, static_cast<int>(r), "grade").c_str());
+                ImGui::TableSetColumnIndex(6); ImGui::TextUnformatted(cellOf(t, static_cast<int>(r), "class").c_str());
+                ImGui::TableSetColumnIndex(7); ImGui::TextUnformatted(cellOf(t, static_cast<int>(r), "classes").c_str());
+                ImGui::TableSetColumnIndex(8); ImGui::TextUnformatted(cellOf(t, static_cast<int>(r), "总分").c_str());
+                ImGui::TableSetColumnIndex(9); ImGui::TextUnformatted(cellOf(t, static_cast<int>(r), "平均").c_str());
+                ImGui::TableSetColumnIndex(10); ImGui::TextUnformatted(cellOf(t, static_cast<int>(r), "绩点").c_str());
             }
             ImGui::EndTable();
         }
@@ -500,7 +505,7 @@ private:
 
     void rosterScores() {
         // 取该生成绩，逐科 InputFloat；仅提交“已录入且被改动”的科目，避免把未录科目写成 0。
-        sm::Request r = ui::req("score.view"); r.params["id"] = selRosterId;
+        sm::Request r = ui::req("admin.studentScores"); r.params["id"] = selRosterId;
         sm::Result sc = app.dispatch(token, r);
         if (!sc.ok) { ImGui::TextUnformatted("无法读取成绩"); return; }
         struct EditRow { std::string subj; float orig; float cur; bool recorded; };
@@ -519,6 +524,7 @@ private:
             }
         }
         ImGui::TextUnformatted("各科成绩");
+        std::vector<int> missing;  // 未录科目的下标
         int delIdx = -1;
         for (int i = 0; i < static_cast<int>(edits.size()); ++i) {
             auto& e = edits[i];
@@ -529,6 +535,7 @@ private:
                 ImGui::SetNextItemWidth(90);
                 ImGui::InputFloat("##v", &dummy, 0, 0, "未录入");
                 ImGui::EndDisabled();
+                missing.push_back(i);
             } else {
                 ImGui::SetNextItemWidth(90);
                 ImGui::InputFloat("##v", &e.cur, 0, 0, "%.0f");
@@ -559,9 +566,13 @@ private:
         ImGui::SameLine();
         ImGui::SetNextItemWidth(120);
         static ui::Buf newSubj, newVal;
+        static std::string subjFor;
+        if (subjFor != selRosterId) { subjFor = selRosterId; newSubj.set(""); newVal.set(""); }
         if (ImGui::BeginCombo("##addSubj", newSubj.empty() ? "补录科目" : newSubj.str().c_str())) {
-            for (auto& e : edits)
-                if (!e.recorded && ImGui::Selectable(e.subj.c_str())) newSubj.set(e.subj);
+            for (int i : missing) {
+                const std::string& name = edits[i].subj;
+                if (ImGui::Selectable(name.c_str())) newSubj.set(name);
+            }
             ImGui::EndCombo();
         }
         ImGui::SameLine(); ImGui::SetNextItemWidth(80);
@@ -662,14 +673,26 @@ private:
     // ---------------- 日志 ----------------
     void tabLogs() {
         static ui::Buf kw;
-        if (!loadedLogs) { loadedLogs = true; rvLogs.set(app.dispatch(token, ui::req("admin.logs.query"))); }
+        static int logLimit = [] { const char* e = std::getenv("SM_LOGLIMIT"); int v = e ? std::atoi(e) : 200; return v > 0 ? v : 200; }();
+        auto queryLogs = [&]() {
+            sm::Request r = ui::req("admin.logs.query");
+            if (!kw.empty()) r.params["keyword"] = kw.str();
+            r.params["limit"] = std::to_string(logLimit);
+            rvLogs.set(app.dispatch(token, r));
+        };
+        if (!loadedLogs) { loadedLogs = true; queryLogs(); }
         ImGui::TextUnformatted("关键词"); ImGui::SameLine(70); ImGui::SetNextItemWidth(220);
         ImGui::InputTextWithHint("##kw", "动作或详情", kw.data, sizeof(kw.data));
         ImGui::SameLine();
-        if (ImGui::Button("查询")) {
-            sm::Request r = ui::req("admin.logs.query");
-            if (!kw.empty()) r.params["keyword"] = kw.str();
-            rvLogs.set(app.dispatch(token, r));
+        if (ImGui::Button("查询")) queryLogs();
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(150);
+        if (ImGui::BeginCombo("##limit", ("最近 " + std::to_string(logLimit) + " 条").c_str())) {
+            for (int n : {100, 200, 500, 1000, 2000}) {
+                std::string label = "最近 " + std::to_string(n) + " 条";
+                if (ImGui::Selectable(label.c_str(), logLimit == n)) { logLimit = n; queryLogs(); }
+            }
+            ImGui::EndCombo();
         }
         ImGui::SameLine();
         if (ImGui::Button("导出")) {

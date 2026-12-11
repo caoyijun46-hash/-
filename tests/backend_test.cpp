@@ -1422,6 +1422,41 @@ void caseAdminBatchEditPerson() {
                sm::Code::Invalid);
 }
 
+// ---------------- 管理员查看任意学生成绩（补录下拉用） ----------------
+void caseAdminStudentScores() {
+    sm::App app;
+    CHECK(app.loadAll());
+    auto adm = app.login("A001", "admin123");
+    CHECK(adm.ok);
+
+    // 管理员可查任意学生，含未录科目（分数列 "-"）
+    auto r = call(app, adm.token, "admin.studentScores", {{"id", "S001"}});
+    CHECK_CODE(r, sm::Code::OK);
+    CHECK(cell(r, 0, 0) == "科目");
+    CHECK(r.data.size() == 4);  // 表头 + 3 科目（无统计行）
+    CHECK(cell(r, findRow(r, "语文"), 1) == "88");
+    // 新加科目后，未录科目也出现在表里
+    CHECK_CODE(call(app, adm.token, "admin.subject.add", {{"name", "物理"}, {"min", "0"}, {"max", "100"}, {"credit", "3"}}),
+               sm::Code::OK);
+    auto r2 = call(app, adm.token, "admin.studentScores", {{"id", "S001"}});
+    CHECK_CODE(r2, sm::Code::OK);
+    int phy = findRow(r2, "物理");
+    CHECK(phy > 0);
+    CHECK(cell(r2, phy, 1) == "");  // 未录，空串
+    // 补录后可见
+    CHECK_CODE(call(app, adm.token, "admin.setScore", {{"id", "S001"}, {"subject", "物理"}, {"value", "77"}}),
+               sm::Code::OK);
+    auto r3 = call(app, adm.token, "admin.studentScores", {{"id", "S001"}});
+    // 补录成功后再次拉取，分数出现在已录列、物理从“未录”中消失
+    CHECK(cell(call(app, adm.token, "admin.studentScores", {{"id", "S001"}}), findRow(r3, "物理"), 1) == "77");
+
+    // 管理员动作：学生/教师无权
+    auto stu = app.login("S001", "123456");
+    CHECK_CODE(call(app, stu.token, "admin.studentScores", {{"id", "S001"}}), sm::Code::Denied);
+    auto tea = app.login("T001", "123456");
+    CHECK_CODE(call(app, tea.token, "admin.studentScores", {{"id", "S001"}}), sm::Code::Denied);
+}
+
 void caseAdminSetScoreSheet() {
     sm::App app;
     CHECK(app.loadAll());
@@ -1652,6 +1687,15 @@ void caseAdminLogsQueryExportClear() {
     CHECK_CODE(kw, sm::Code::OK);
     CHECK(countLogRows(kw) == 1);
     CHECK(cell(kw, 1, 3) == "person.info");
+
+    // limit：只取最近 N 条（且为最新的那些）
+    auto lim = call(app, adm.token, "admin.logs.query", {{"limit", "2"}});
+    CHECK_CODE(lim, sm::Code::OK);
+    CHECK(countLogRows(lim) == 2);
+    CHECK(cell(lim, 2, 3) == "admin.logs.query");  // 最后一条是刚才的查询本身
+    CHECK(cell(lim, 1, 3) == "admin.logs.query");
+    // 非法 limit 回落默认，不报错
+    CHECK_CODE(call(app, adm.token, "admin.logs.query", {{"limit", "abc"}}), sm::Code::OK);
 
     // 导出
     auto ex = call(app, adm.token, "admin.logs.export");
@@ -1914,6 +1958,7 @@ int main() {
         {"admin set score sheet", caseAdminSetScoreSheet},
         {"admin roster", caseAdminRoster},
         {"admin batch edit person", caseAdminBatchEditPerson},
+        {"admin student scores", caseAdminStudentScores},
         {"admin subjects", caseAdminSubjects},
         {"admin set key / ttl", caseAdminSetKeyTtl},
         {"admin logs", caseAdminLogsQueryExportClear},
