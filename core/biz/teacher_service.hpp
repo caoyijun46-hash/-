@@ -241,6 +241,11 @@ private:
         const Settings& st = c.settings.get();
         auto peers = aggregateClass(c, grade, cls);
         (void)subject;
+        // rank 列：按总分竞争排名（与 ranking() 同规则）；未录成绩的不参与
+        std::vector<std::pair<std::string, double>> keyed;
+        for (const auto& a : peers)
+            if (a.recorded > 0) keyed.emplace_back(a.id, a.total);
+        auto ranks = competitiveRanks(keyed, false);
         std::vector<std::string> header;
         if (withRank) header.push_back("rank");
         header.push_back("id");
@@ -252,7 +257,10 @@ private:
         Table t = makeTable(header);
         for (const auto& a : peers) {
             Row row;
-            if (withRank) row.push_back("-");
+            if (withRank) {
+                auto r = ranks.find(a.id);
+                row.push_back(r == ranks.end() ? "-" : std::to_string(r->second));
+            }
             row.push_back(a.id);
             row.push_back(a.name);
             for (const auto& s : st.subjects) {

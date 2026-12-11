@@ -889,6 +889,30 @@ void caseTeacherExport() {
         CHECK(fileExists(path));
         CHECK(path.find("exports/teacher/") == 0);
     }
+    // ranking 导出：rank 列须有真实名次（竞争排名，S003 语文95/数学98/英语90 总分第一）
+    {
+        auto ex = call(app, tea.token, "teacher.export",
+                       {{"grade", "2023"}, {"class", "1"}, {"kind", "ranking"}});
+        CHECK_CODE(ex, sm::Code::OK);
+        std::ifstream f(cell(ex, 1, 0));
+        std::vector<std::string> lines;
+        std::string ln;
+        while (std::getline(f, ln)) lines.push_back(ln);
+        CHECK(lines.size() == 5);  // 表头 + 4 人
+        CHECK(lines[0].rfind("rank|", 0) == 0);
+        // S003 总分 283 -> rank 1；S001 259 -> rank 2（S002 218 -> 3、S004 166 -> 4）
+        bool s003First = false, s001Rank2 = false;
+        for (size_t i = 1; i < lines.size(); ++i) {
+            std::vector<std::string> cols;
+            std::string cur;
+            for (char ch : lines[i]) { if (ch == '|') { cols.push_back(cur); cur.clear(); } else cur.push_back(ch); }
+            cols.push_back(cur);
+            if (cols.size() > 1 && cols[1] == "S003") s003First = (cols[0] == "1");
+            if (cols.size() > 1 && cols[1] == "S001") s001Rank2 = (cols[0] == "2");
+        }
+        CHECK(s003First);
+        CHECK(s001Rank2);
+    }
     // 未知 kind
     CHECK_CODE(call(app, tea.token, "teacher.export",
                     {{"grade", "2023"}, {"class", "1"}, {"kind", "bogus"}}),
