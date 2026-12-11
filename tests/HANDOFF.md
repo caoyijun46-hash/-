@@ -82,4 +82,4 @@ deskcrew windows | grep -i score   # 拿窗口号 wN
 
 ## 服务器（与前端无关）
 
-LLM 代理 39.107.115.194:80（systemd `llm_proxy` → DeepSeek，本地 key cyj666），`data/agent.ini` 已配。详见项目记忆。
+LLM 代理见 `docs/AGENT.md` 第 6 节（服务器 IP 与密钥不入库，实际值在 `data/agent.ini`，该文件已被 .gitignore 排除）。

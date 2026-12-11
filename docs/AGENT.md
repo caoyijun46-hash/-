@@ -77,16 +77,18 @@ if (!ep.empty()) cli = std::make_unique<sm::agent::HttpLlmClient>(ep, key, model
 
 ## 6. 当前已部署的代理（本课程环境）
 
-服务器 `39.107.115.194`（阿里云轻量）上跑一个极简 OpenAI 兼容代理（systemd 服务 `llm_proxy`，
-脚本 `/opt/llm_proxy.py`，环境变量 `/etc/llm_proxy.env`），转发到 DeepSeek。客户端侧：
+服务器（阿里云轻量，IP 见 `data/agent.ini` 的 endpoint，不入库）上跑一个极简 OpenAI 兼容代理（systemd 服务 `llm_proxy`，
+脚本 `/opt/llm_proxy.py`，环境变量 `/etc/llm_proxy.env`），转发到 DeepSeek。客户端侧在
+`data/agent.ini` 配置（该文件已被 .gitignore 排除，密钥不入库）：
 
 ```ini
-endpoint=http://39.107.115.194/v1/chat/completions
-key=cyj666
+endpoint=http://<服务器IP>/v1/chat/completions
+key=<代理鉴权密钥>
 model=deepseek-chat
 ```
 
-- 代理用 `Authorization: Bearer cyj666` 做本地鉴权，再换成服务器上的 DeepSeek key 转发。
+- 代理用 `Authorization: Bearer <代理鉴权密钥>` 做本地鉴权，再换成服务器上的 DeepSeek key 转发。
+  该密钥只校验本地请求，真实 DeepSeek key 只存于服务器 `/etc/llm_proxy.env`，不下发到客户端。
 - 工具名映射：DeepSeek 要求函数名匹配 `^[a-zA-Z0-9_-]+$`，而动作名含 `.`，故客户端把
   `teacher.setScore` ↔ `teacher_setScore`（`.` ↔ `_`）双向映射，模型看到的是下划线名。
 - 已实测：模型能自主调用工具、拿回数据、组织中文回答。
