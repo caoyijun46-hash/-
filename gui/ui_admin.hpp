@@ -18,14 +18,13 @@ struct AdminPage {
     ui::ResultView rvSubjects, rvLogs, rvBackups, rvRoster;
     bool loadedSubjects = false, loadedLogs = false, loadedBackups = false, loadedRoster = false;
 
-    // 全量数据总表：选中的学号 + 多选集合（批量调班用）
+    // 全量数据总表：选中的学号 + 多选集合（批量账号操作用）
     std::string selRosterId;
     std::set<std::string> rosterChecked;
     ui::Buf rGrade, rClass;        // 详情里改年级/班级
     ui::Buf rName, rPhone;         // 详情里改姓名/手机
     int rGender = 0;               // 详情里改性别
     ui::Buf addClass;              // 教师添加班级
-    ui::Buf bGrade, bClass;        // 批量调班目标
 
     bool confirmOpen = false;
     std::string confirmText;
@@ -537,31 +536,49 @@ private:
         }
     }
 
+    // 批量操作：对勾选的账号执行 删除/启用/停用/重置密码
     void rosterBatch() {
-        ui::formInput("目标年级", bGrade, "如 2024");
-        ui::formInput("目标班级", bClass, "如 2");
-        bool hasSel = !rosterChecked.empty();
+        int n = static_cast<int>(rosterChecked.size());
+        ImGui::Text("已勾选 %d 人", n);
+        bool hasSel = n > 0;
         ImGui::BeginDisabled(!hasSel);
-        std::string btn = "应用给勾选的 " + std::to_string(rosterChecked.size()) + " 人";
-        if (ImGui::Button(btn.c_str())) doBatchClassChange();
+        if (ImGui::Button("启用", ImVec2(-1, 0))) {
+            sm::Request r = ui::req("admin.setEnabled");
+            int i = 0;
+            for (const auto& id : rosterChecked) { std::string p = "r" + std::to_string(i++) + "."; r.params[p + "id"] = id; r.params[p + "enabled"] = "1"; }
+            r.params["count"] = std::to_string(i);
+            askConfirm("将启用勾选的 " + std::to_string(n) + " 个账号，确定？", r);
+        }
+        if (ImGui::Button("停用", ImVec2(-1, 0))) {
+            sm::Request r = ui::req("admin.setEnabled");
+            int i = 0;
+            for (const auto& id : rosterChecked) { std::string p = "r" + std::to_string(i++) + "."; r.params[p + "id"] = id; r.params[p + "enabled"] = "0"; }
+            r.params["count"] = std::to_string(i);
+            askConfirm("停用后勾选的 " + std::to_string(n) + " 个账号将无法登录，确定？", r);
+        }
+        if (ImGui::Button("重置密码", ImVec2(-1, 0))) {
+            sm::Request r = ui::req("admin.resetPassword");
+            int i = 0;
+            for (const auto& id : rosterChecked) { std::string p = "r" + std::to_string(i++) + ".id"; r.params[p] = id; }
+            r.params["count"] = std::to_string(i);
+            askConfirm("将把勾选的 " + std::to_string(n) + " 个账号密码重置为 123456，确定？", r);
+        }
+        ImGui::Spacing();
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.55f, 0.18f, 0.18f, 1));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.70f, 0.24f, 0.24f, 1));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.45f, 0.12f, 0.12f, 1));
+        bool del = ImGui::Button("删除账号", ImVec2(-1, 0));
+        ImGui::PopStyleColor(3);
+        if (del) {
+            sm::Request r = ui::req("admin.deleteUsers");
+            int i = 0;
+            for (const auto& id : rosterChecked) { std::string p = "r" + std::to_string(i++) + ".id"; r.params[p] = id; }
+            r.params["count"] = std::to_string(i);
+            askConfirm("将删除勾选的 " + std::to_string(n) + " 个账号及其全部数据（含成绩），不可撤销，确定？", r);
+        }
         ImGui::EndDisabled();
     }
 
-    void doBatchClassChange() {
-        if (bGrade.empty() || bClass.empty()) { toast.push("请填写目标年级与班级", true); return; }
-        sm::Request r = ui::req("admin.batchEditPerson");
-        int i = 0;
-        for (const auto& id : rosterChecked) {
-            std::string p = "r" + std::to_string(i++) + ".";
-            r.params[p + "id"] = id;
-            r.params[p + "grade"] = bGrade.str();
-            r.params[p + "class"] = bClass.str();
-        }
-        r.params["count"] = std::to_string(i);
-        sm::Result res = app.dispatch(token, r);
-        toast.fromResult(res);
-        if (res.ok) { rvRoster.set(app.dispatch(token, ui::req("admin.roster"))); rosterChecked.clear(); }
-    }
 
     // ---------------- 科目 ----------------
     void tabSubjects() {
