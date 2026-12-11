@@ -48,6 +48,72 @@ public:
         return okOut("", std::move(t), joinQuery(req, {"level", "keyword", "enabled"}));
     }
 
+    // ---------- 全量数据总览 ----------
+    // 一表覆盖 学生信息 / 教师信息 / 成绩摘要，以 id 为主键。固定列，科目变化不影响表结构；
+    // 逐科明细由前端点行后调用 score.view 取。
+    Outcome roster(const AuthCtx&, const Request& req) {
+        const Settings& st = c_.settings.get();
+        std::string lvFilter = req.get("level");
+        std::string kw = req.get("keyword");
+        struct Row { Level lv; std::string id; std::string grade, cls; };
+        std::vector<Row> order;
+        for (const Student& s : c_.students.all())
+            order.push_back({Level::Student, s.id, std::to_string(s.classInfo.grade), s.classInfo.className});
+        for (const Teacher& t : c_.teachers.all())
+            order.push_back({Level::Teacher, t.id, "", ""});
+        for (const User& u : c_.users.all())
+            if (u.level == Level::Admin) order.push_back({Level::Admin, u.id, "", ""});
+        std::sort(order.begin(), order.end(), [](const Row& a, const Row& b) {
+            if (a.lv != b.lv) return static_cast<int>(a.lv) < static_cast<int>(b.lv);
+            if (a.grade != b.grade) return a.grade < b.grade;
+            if (a.cls != b.cls) return a.cls < b.cls;
+            return a.id < b.id;
+        });
+        auto matchKw = [&](const std::string& id, const std::string& name) {
+            return kw.empty() || util::containsCI(id, kw) || util::containsCI(name, kw);
+        };
+
+        Table t = makeTable({"id", "level", "name", "gender", "phone", "enabled",
+                             "grade", "class", "classes", "总分", "平均", "绩点"});
+        for (const auto& r : order) {
+            const User* u = c_.users.get(r.id);
+            std::string enabled = (u && u->enabled) ? "1" : "0";
+            std::string lv = std::to_string(static_cast<int>(r.lv));
+            if (!lvFilter.empty() && lvFilter != lv) continue;
+            if (r.lv == Level::Student) {
+                const Student* s = c_.students.get(r.id);
+                if (!matchKw(s->id, s->name)) continue;
+                const Score* sc = c_.scores.get(r.id);
+                double total = 0.0, weighted = 0.0, creditSum = 0.0;
+                int recorded = 0;
+                for (const auto& subj : st.subjects) {
+                    const ScoreItem* it = sc ? sc->find(subj.name) : nullptr;
+                    if (!it) continue;
+                    total += it->value;
+                    ++recorded;
+                    weighted += subjectPoint(it->value) * subj.credit;
+                    creditSum += subj.credit;
+                }
+                std::string avg = recorded ? util::formatNumber(total / recorded, 2) : "-";
+                std::string gpa = (creditSum > 0.0 && recorded) ? util::formatNumber(weighted / creditSum, 2) : "-";
+                std::string tot = recorded ? util::formatNumber(total, 2) : "-";
+                addRow(t, {s->id, lv, s->name, s->gender, s->phone, enabled,
+                           std::to_string(s->classInfo.grade), s->classInfo.className, "-", tot, avg, gpa});
+            } else if (r.lv == Level::Teacher) {
+                const Teacher* te = c_.teachers.get(r.id);
+                if (!matchKw(te->id, te->name)) continue;
+                std::vector<std::string> cs;
+                for (const auto& cl : te->classes) cs.push_back(std::to_string(cl.grade) + ":" + cl.className);
+                addRow(t, {te->id, lv, te->name, te->gender, te->phone, enabled,
+                           "-", "-", util::join(cs, ";"), "-", "-", "-"});
+            } else {
+                if (!matchKw(r.id, "")) continue;
+                addRow(t, {r.id, lv, "-", "-", "-", enabled, "-", "-", "-", "-", "-", "-"});
+            }
+        }
+        return okOut("", std::move(t), joinQuery(req, {"level", "keyword"}));
+    }
+
     // ---------- 批量创建 ----------
     Outcome createUsers(const AuthCtx&, const Request& req) {
         int count = 0;
@@ -261,6 +327,69 @@ public:
             return okOut("已保存", std::move(t), joinQuery(req, {"id", "name", "gender", "phone", "classes"}));
         }
         return failOut(Code::NotFound, "无个人信息", "id=" + id);
+    }
+
+    // ---------- 批量编辑人员（原子）----------
+    // 供前端多选批量调班/改资料，及语言助手一次封装“把整班调到 X 班”。
+    // 参数：count, r{i}.id, r{i}.name?, r{i}.gender?, r{i}.phone?, r{i}.grade?, r{i}.class?, r{i}.classes?
+    // 所有行先整体校验，任一失败整批不写。
+    Outcome batchEditPerson(const AuthCtx&, const Request& req) {
+        int count = 0;
+        if (!util::parseInt(req.get("count"), count) || count <= 0)
+            return failOut(Code::Invalid, "count 无效", "");
+        auto items = collectBatch(req, count);
+
+        std::set<std::string> seen;
+        std::vector<std::string> errors;
+        for (int i = 0; i < count; ++i) {
+            const BatchItem& b = items[i];
+            std::string tag = "r" + std::to_string(i) + "(" + b.id + "): ";
+            if (b.id.empty()) { errors.push_back(tag + "学号为空"); continue; }
+            if (seen.count(b.id)) { errors.push_back(tag + "批内学号重复"); continue; }
+            seen.insert(b.id);
+            const User* u = c_.users.get(b.id);
+            if (!u) { errors.push_back(tag + "账号不存在"); continue; }
+            if (u->level == Level::Admin) { errors.push_back(tag + "管理员无个人信息"); continue; }
+            bool isStudent = c_.students.get(b.id) != nullptr;
+            if (isStudent) {
+                if (!b.classes.empty()) { errors.push_back(tag + "学生无班级列表字段"); continue; }
+                if (!b.grade.empty() != !b.className.empty())
+                    errors.push_back(tag + "年级和班级需成对出现");
+                int g = 0;
+                if (!b.grade.empty() && !util::parseInt(b.grade, g)) errors.push_back(tag + "年级非法");
+            } else {
+                if (!b.grade.empty() || !b.className.empty())
+                    errors.push_back(tag + "教师班级请用 classes 字段");
+            }
+            if (!b.name.empty() && !validNameError(b.name).empty()) errors.push_back(tag + validNameError(b.name));
+            if (!b.gender.empty() && !validGenderError(b.gender).empty()) errors.push_back(tag + validGenderError(b.gender));
+            if (!b.phone.empty() && !validPhoneError(b.phone).empty()) errors.push_back(tag + validPhoneError(b.phone));
+        }
+        if (!errors.empty()) return errorsOut(errors);
+
+        for (int i = 0; i < count; ++i) {
+            const BatchItem& b = items[i];
+            if (Student* s = c_.students.get(b.id)) {
+                if (!b.name.empty()) s->name = util::trim(b.name);
+                if (!b.gender.empty()) s->gender = b.gender;
+                if (!b.phone.empty()) s->phone = b.phone;
+                if (!b.grade.empty()) {
+                    int g = 0; util::parseInt(b.grade, g);
+                    s->classInfo.grade = g;
+                    s->classInfo.className = util::trim(b.className);
+                }
+            } else if (Teacher* te = c_.teachers.get(b.id)) {
+                if (!b.name.empty()) te->name = util::trim(b.name);
+                if (!b.gender.empty()) te->gender = b.gender;
+                if (!b.phone.empty()) te->phone = b.phone;
+                if (!b.classes.empty()) { te->classes.clear(); parseClasses(b.classes, te->classes); }
+            }
+        }
+        c_.students.save(paths::studentFile());
+        c_.teachers.save(paths::teacherFile());
+        Table t = makeTable({"学号", "结果"});
+        for (int i = 0; i < count; ++i) addRow(t, {items[i].id, "已更新"});
+        return okOut("批量更新完成", std::move(t), "count=" + std::to_string(count));
     }
 
     // ---------- 全量成绩 ----------

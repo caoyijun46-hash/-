@@ -1337,6 +1337,91 @@ void caseAdminSetScoreDelScore() {
                sm::Code::NotFound);
 }
 
+// ---------------- 全量数据总览 admin.roster ----------------
+void caseAdminRoster() {
+    sm::App app;
+    CHECK(app.loadAll());
+    auto adm = app.login("A001", "admin123");
+    CHECK(adm.ok);
+
+    auto r = call(app, adm.token, "admin.roster", {});
+    CHECK_CODE(r, sm::Code::OK);
+    // 表头：id/level/name/gender/phone/enabled/grade/class/classes/总分/平均/绩点
+    CHECK(r.data[0].size() == 12);
+    // 实际行数（种子：6 学生 + 4 教师 + 1 管理员，含禁用 S900/T900）
+    std::printf("    roster rows=%zu\n", r.data.size());
+    CHECK(r.data.size() == 12);
+    // 学生行：level=1，含总分/平均/绩点（S001 语文88 数学92 英语79）
+    int s1 = findRow(r, "S001");
+    CHECK(s1 > 0);
+    CHECK(cell(r, s1, 1) == "1");
+    CHECK(cell(r, s1, 9) == "259");     // 总分
+    CHECK(cell(r, s1, 11) == "3.78");   // 绩点
+    // 教师行：level=2，年级/班级为 "-"
+    int t1 = findRow(r, "T001");
+    CHECK(t1 > 0);
+    CHECK(cell(r, t1, 1) == "2");
+    CHECK(cell(r, t1, 6) == "-");
+    // 关键词过滤
+    auto kw = call(app, adm.token, "admin.roster", {{"keyword", "张三"}});
+    CHECK_CODE(kw, sm::Code::OK);
+    CHECK(kw.data.size() == 2);  // 表头 + S001
+    // 角色过滤：仅教师
+    auto lv = call(app, adm.token, "admin.roster", {{"level", "2"}});
+    CHECK_CODE(lv, sm::Code::OK);
+    CHECK(lv.data.size() == 5);  // 表头 + 4 教师（含 T900）
+    // 非管理员无权
+    auto stu = app.login("S001", "123456");
+    CHECK_CODE(call(app, stu.token, "admin.roster", {}), sm::Code::Denied);
+}
+
+// ---------------- 批量编辑人员 admin.batchEditPerson ----------------
+void caseAdminBatchEditPerson() {
+    sm::App app;
+    CHECK(app.loadAll());
+    auto adm = app.login("A001", "admin123");
+    CHECK(adm.ok);
+
+    // 整班调班：S001、S002 全部改到 2024级9班
+    auto ok = call(app, adm.token, "admin.batchEditPerson",
+                   {{"count", "2"},
+                    {"r0.id", "S001"}, {"r0.grade", "2024"}, {"r0.class", "9"},
+                    {"r1.id", "S002"}, {"r1.grade", "2024"}, {"r1.class", "9"}});
+    CHECK_CODE(ok, sm::Code::OK);
+    CHECK(ok.data.size() == 3);
+    auto s1 = call(app, adm.token, "person.info", {{"id", "S001"}});
+    CHECK(cell(s1, findRow(s1, "grade"), 1) == "2024");
+    CHECK(cell(s1, findRow(s1, "class"), 1) == "9");
+
+    // 原子性：第二行非法手机 → 两行都不写（S003 仍在 2023-1）
+    auto bad = call(app, adm.token, "admin.batchEditPerson",
+                    {{"count", "2"},
+                     {"r0.id", "S003"}, {"r0.grade", "2024"}, {"r0.class", "8"},
+                     {"r1.id", "S004"}, {"r1.phone", "123"}});
+    CHECK_CODE(bad, sm::Code::Invalid);
+    auto s3 = call(app, adm.token, "person.info", {{"id", "S003"}});
+    CHECK(cell(s3, findRow(s3, "grade"), 1) == "2023");
+    CHECK(cell(s3, findRow(s3, "class"), 1) == "1");
+
+    // 学生传 classes → Invalid；教师传 grade → Invalid
+    CHECK_CODE(call(app, adm.token, "admin.batchEditPerson",
+                    {{"count", "1"}, {"r0.id", "S001"}, {"r0.classes", "2024:1"}}),
+               sm::Code::Invalid);
+    CHECK_CODE(call(app, adm.token, "admin.batchEditPerson",
+                    {{"count", "1"}, {"r0.id", "T001"}, {"r0.grade", "2024"}}),
+               sm::Code::Invalid);
+    // 管理员不可批量编辑
+    CHECK_CODE(call(app, adm.token, "admin.batchEditPerson",
+                    {{"count", "1"}, {"r0.id", "A001"}, {"r0.name", "x"}}),
+               sm::Code::Invalid);
+    // 批内重复
+    CHECK_CODE(call(app, adm.token, "admin.batchEditPerson",
+                    {{"count", "2"},
+                     {"r0.id", "S001"}, {"r0.phone", "13800000001"},
+                     {"r1.id", "S001"}, {"r1.phone", "13800000002"}}),
+               sm::Code::Invalid);
+}
+
 void caseAdminSetScoreSheet() {
     sm::App app;
     CHECK(app.loadAll());
@@ -1827,6 +1912,8 @@ int main() {
         {"admin edit person", caseAdminEditPerson},
         {"admin set score / del score", caseAdminSetScoreDelScore},
         {"admin set score sheet", caseAdminSetScoreSheet},
+        {"admin roster", caseAdminRoster},
+        {"admin batch edit person", caseAdminBatchEditPerson},
         {"admin subjects", caseAdminSubjects},
         {"admin set key / ttl", caseAdminSetKeyTtl},
         {"admin logs", caseAdminLogsQueryExportClear},

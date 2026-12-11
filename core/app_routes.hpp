@@ -93,6 +93,12 @@ inline void App::buildRoutes() {
     reg("admin.editPerson", Level::Admin, "编辑学生/教师信息", {"id", "name?", "gender?", "phone?", "grade?", "class?", "classes?"}, [A](const AuthCtx& w, const Request& r) -> Outcome {
         auto s = A(); return s.editPerson(w, r);
     });
+    reg("admin.batchEditPerson", Level::Admin, "批量编辑学生/教师信息（原子）", {"count", "r{i}.id", "r{i}.name?", "r{i}.gender?", "r{i}.phone?", "r{i}.grade?", "r{i}.class?", "r{i}.classes?"}, [A](const AuthCtx& w, const Request& r) -> Outcome {
+        auto s = A(); return s.batchEditPerson(w, r);
+    });
+    reg("admin.roster", Level::Admin, "全量数据总览（学生/教师/成绩摘要）", {"level?", "keyword?"}, [A](const AuthCtx& w, const Request& r) -> Outcome {
+        auto s = A(); return s.roster(w, r);
+    });
 
     // ---- 管理员：成绩 ----
     reg("admin.setScore", Level::Admin, "修改任意学生成绩", {"id", "subject", "value"}, [A](const AuthCtx& w, const Request& r) -> Outcome {
